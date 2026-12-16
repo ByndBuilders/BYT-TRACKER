@@ -1,0 +1,67 @@
+# bynd-tracker
+
+A realtime, full-stack-lite internal operating system for startup team management and daily work tracking — cofounders, team leads, and employees, with live notifications everywhere.
+
+## Architecture
+
+- **Frontend** — React 18 + TypeScript + Vite + Tailwind CSS, Recharts, Lucide, HTML5 drag-and-drop Kanban.
+- **Realtime server** — `server/index.mjs`, Node built-ins only (http, fs, crypto). No extra npm dependencies.
+  - Auth: sign-up + sign-in with scrypt-hashed passwords and bearer tokens.
+  - Persistence: JSON file at `server/db.json` (auto-created).
+  - Mutations: tasks, projects, daily reports, teams/workspaces, users, notifications — with server-side permission checks (who may create/edit/review what).
+  - Realtime: Server-Sent Events at `/events`. Every mutation broadcasts a `snapshot` event so all signed-in clients refresh instantly, plus targeted `notification` events that pop live toasts.
+- **Vite dev proxy** — `/api` and `/events` forward to `http://localhost:8787`, so the SPA stays same-origin.
+
+## Run it
+
+```bash
+npm install
+npm run dev        # starts BOTH the realtime server (:8787) and the web app (:5173)
+```
+
+Open http://localhost:5173.
+
+Separate processes if you prefer:
+
+```bash
+npm run server      # realtime API + SSE
+npm run dev:web     # Vite dev server only
+```
+
+## Accounts
+
+**Cofounders (super admins, shared prototype password `demo123`)**
+
+| Account | Email | Name |
+|---|---|---|
+| cofounder-1 | cofounder-1@startup.com | Arjun Mehta |
+| cofounder-2 | cofounder-2@startup.com | Diya Kapoor |
+| cofounder-3 | cofounder-3@startup.com | Kabir Nair |
+
+All three have full super-admin access to every team, project, task, report and submission.
+
+**Everyone else** signs up from the login screen ("Create account"): name, email, password, team/department, designation, and account type (Team Member or Team Lead). Signup signs you straight in. Passwords are never stored in plaintext (scrypt + per-user salt).
+
+The app starts empty apart from the cofounders — no mock data. Cofounders create team workspaces (Workspace Management), invite people by having them sign up, create cross-team projects, and assign tasks; everyone else submits daily work reports with evidence, and reviews/approvals flow back as live notifications.
+
+## Realtime behavior
+
+- Task created/moved/priority or deadline changed → assignees get an instant toast + unread badge, dashboards update everywhere without refresh.
+- Daily report submitted → cofounders and the team's lead are notified live.
+- Report approved / changes requested → the employee is notified live, with the reviewer's feedback.
+- Comments and @first-name mentions in project discussions notify the mentioned members.
+- Workspace/project membership changes notify affected members.
+- The sidebar shows a live connection indicator (green when SSE is connected, amber while reconnecting).
+
+## Privacy model (enforced client-side and re-checked server-side on mutations)
+
+- Employees see only their own tasks/reports, their department workspace, and shared projects.
+- Team leads see their department plus projects they participate in.
+- Cofounders see everything.
+- Cross-team collaborators see the shared project only — never another department's private dashboard.
+
+## Notes
+
+- Evidence uploads remain browser-local previews/URLs (no binary storage server-side).
+- Sessions are bearer tokens persisted server-side; the browser stores only the token.
+- Metrics are activity/workload signals, not productivity judgments.

@@ -1,0 +1,636 @@
+// bynd-tracker realtime backend — Node built-ins only (http, fs, crypto).
+// Responsibilities: auth (signup/login), data persistence (JSON file),
+// mutations with permission checks, notification fan-out, SSE realtime push.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = process.env.PORT ? Number(process.env.PORT) : 8787;
+const DB_FILE = path.join(__dirname, 'db.json');
+
+// ─── Seeded cofounders (shared prototype password: demo123) ──────────────────
+const COFOUNDERS = [
+  { id: 'cof1', name: 'Arjun Mehta', email: 'cofounder-1@startup.com', designation: 'Cofounder' },
+  { id: 'cof2', name: 'Diya Kapoor', email: 'cofounder-2@startup.com', designation: 'Cofounder' },
+  { id: 'cof3', name: 'Kabir Nair', email: 'cofounder-3@startup.com', designation: 'Cofounder' },
+];
+
+const uid = (p = 'id') => `${p}_${crypto.randomUUID().slice(0, 13)}`;
+const now = () => new Date().toISOString();
+const today = () => new Date().toISOString().slice(0, 10);
+
+function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
+  const hash = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return { salt, hash };
+}
+function verifyPassword(password, salt, hash) {
+  const { hash: candidate } = hashPassword(password, salt);
+  return crypto.timingSafeEqual(Buffer.from(candidate, 'hex'), Buffer.from(hash, 'hex'));
+}
+const initials = (name) => name.trim().split(/\s+/).map(w => w[0]).join('').toUpperCase().slice(0, 2);
+
+// ─── Store ────────────────────────────────────────────────────────────────────
+let db = {
+  users: [], tokens: {}, teams: [], tasks: [], projects: [],
+  reports: [], notifications: [], activityFeed: [],
+};
+
+function seedIfEmpty() {
+  if (db.users.length) return;
+  for (const cof of COFOUNDERS) {
+    const { salt, hash } = hashPassword('demo123');
+    db.users.push({
+      id: cof.id, name: cof.name, email: cof.email, salt, hash,
+      role: 'ceo', department: 'Operations', designation: cof.designation,
+      avatar: initials(cof.name), managerId: undefined,
+      joinDate: today(), active: true,
+    });
+  }
+  persist();
+}
+
+function load() {
+  try {
+    if (fs.existsSync(DB_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) };
+  } catch (err) { console.error('[store] load failed, starting fresh:', err.message); }
+  seedIfEmpty();
+}
+let persistTimer = null;
+function persist() {
+  clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    try { fs.writeFileSync(DB_FILE, JSON.stringify(db)); } catch (err) { console.error('[store] persist failed:', err.message); }
+  }, 150);
+}
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+function sanitizeUser(u) {
+  const { salt, hash, ...safe } = u;
+  return safe;
+}
+const findUser = (id) => db.users.find(u => u.id === id);
+const findTeamByName = (name) => db.teams.find(t => t.name.toLowerCase() === String(name || '').toLowerCase());
+const cofounders = () => db.users.filter(u => u.role === 'ceo' && u.active);
+const deptLead = (dept) => db.users.find(u => u.role === 'team_lead' && u.department === dept && u.active);
+
+function snapshotFor(userId) {
+  const me = findUser(userId);
+  return {
+    users: db.users.map(sanitizeUser),
+    teams: db.teams,
+    tasks: db.tasks,
+    projects: db.projects,
+    reports: db.reports,
+    notifications: db.notifications.filter(n => n.userId === userId),
+    activityFeed: db.activityFeed,
+    me: me ? sanitizeUser(me) : null,
+  };
+}
+
+function notify(userId, type, title, message, related) {
+  const n = {
+    id: uid('n'), userId, type, title, message, read: false, createdAt: now(),
+    relatedId: related?.id, relatedType: related?.type,
+  };
+  db.notifications.unshift(n);
+  emit('notification', { userId, notification: n });
+  return n;
+}
+
+function activity(actorId, type, description, relatedId) {
+  db.activityFeed.unshift({ id: uid('a'), type, actorId, description, createdAt: now(), relatedId });
+  if (db.activityFeed.length > 400) db.activityFeed.length = 400;
+}
+
+// ─── SSE hub ─────────────────────────────────────────────────────────────────
+const sseClients = new Set(); // {res, userId}
+
+function emit(event, data) {
+  const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const c of sseClients) {
+    try { c.res.write(payload); } catch { sseClients.delete(c); }
+  }
+}
+const broadcastSnapshot = () => emit('snapshot', { at: now() });
+
+setInterval(() => {
+  for (const c of sseClients) { try { c.res.write(': hb\n\n'); } catch { sseClients.delete(c); } }
+}, 25000).unref();
+
+// ─── HTTP plumbing ────────────────────────────────────────────────────────────
+function send(res, code, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.end(body);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let data = '';
+    req.on('data', c => { data += c; if (data.length > 5e6) req.destroy(); });
+    req.on('end', () => {
+      if (!data) return resolve({});
+      try { resolve(JSON.parse(data)); } catch { reject(Object.assign(new Error('Invalid JSON body'), { status: 400 })); }
+    });
+    req.on('error', reject);
+  });
+}
+
+function authUser(req, url) {
+  const token =
+    (req.headers.authorization || '').replace(/^Bearer\s+/i, '') ||
+    url.searchParams.get('token') || '';
+  const userId = token && db.tokens[token];
+  return userId ? findUser(userId) : null;
+}
+
+const routes = [];
+const route = (method, pattern, handler) => routes.push({ method, pattern, handler });
+
+function matchRoute(method, pathname) {
+  for (const r of routes) {
+    if (r.method !== method) continue;
+    const keys = [];
+    const rx = new RegExp('^' + r.pattern.replace(/:[^/]+/g, seg => { keys.push(seg.slice(1)); return '([^/]+)'; }) + '$');
+    const m = pathname.match(rx);
+    if (m) {
+      const params = {};
+      keys.forEach((k, i) => { params[k] = decodeURIComponent(m[i + 1]); });
+      return { handler: r.handler, params };
+    }
+  }
+  return null;
+}
+
+// ─── Auth ─────────────────────────────────────────────────────────────────────
+route('POST', '/api/auth/signup', async (req, res, body) => {
+  const { name, email, password, department, designation, role } = body;
+  if (!name || !email || !password) return send(res, 400, { error: 'Name, email and password are required.' });
+  if (!/^\S+@\S+\.\S+$/.test(email)) return send(res, 400, { error: 'Please enter a valid email address.' });
+  if (String(password).length < 6) return send(res, 400, { error: 'Password must be at least 6 characters.' });
+  if (db.users.some(u => u.email.toLowerCase() === String(email).toLowerCase()))
+    return send(res, 409, { error: 'An account with this email already exists. Try signing in instead.' });
+  const safeRole = role === 'team_lead' ? 'team_lead' : 'employee';
+  const dept = String(department || '').trim() || 'General';
+  const { salt, hash } = hashPassword(password);
+  const team = findTeamByName(dept);
+  const user = {
+    id: uid('u'), name: String(name).trim(), email: String(email).trim().toLowerCase(),
+    salt, hash, role: safeRole, department: team ? team.name : dept,
+    designation: String(designation || 'Team Member').trim(),
+    avatar: initials(name), managerId: undefined,
+    joinDate: today(), active: true,
+  };
+  db.users.push(user);
+  if (team && !team.memberIds.includes(user.id)) team.memberIds.push(user.id);
+  notify(user.id, 'added_to_project', 'Welcome to bynd-tracker',
+    `Your ${safeRole === 'team_lead' ? 'team lead' : 'team member'} account is ready. You can view your dashboard and submit daily updates.`);
+  cofounders().forEach(cf => cf.id !== user.id && notify(cf.id, 'report_submitted', 'New signup',
+    `${user.name} (${user.department}) created an account.`));
+  const token = crypto.randomBytes(24).toString('hex');
+  db.tokens[token] = user.id;
+  persist();
+  send(res, 200, { token, user: sanitizeUser(user), snapshot: snapshotFor(user.id) });
+});
+
+route('POST', '/api/auth/login', async (req, res, body) => {
+  const { email, password } = body;
+  const user = db.users.find(u => u.email.toLowerCase() === String(email || '').toLowerCase());
+  if (!user || !verifyPassword(String(password || ''), user.salt, user.hash))
+    return send(res, 401, { error: 'Incorrect email or password.' });
+  if (!user.active) return send(res, 403, { error: 'This account has been deactivated. Contact a cofounder.' });
+  const token = crypto.randomBytes(24).toString('hex');
+  db.tokens[token] = user.id;
+  persist();
+  send(res, 200, { token, user: sanitizeUser(user), snapshot: snapshotFor(user.id) });
+});
+
+route('POST', '/api/auth/logout', async (req, res, _body, user, token) => {
+  if (token) delete db.tokens[token];
+  persist();
+  send(res, 200, { ok: true });
+});
+
+route('GET', '/api/me', async (req, res, _body, user) => {
+  if (!user) return send(res, 401, { error: 'Not signed in.' });
+  send(res, 200, { user: sanitizeUser(user), snapshot: snapshotFor(user.id) });
+});
+
+route('GET', '/api/bootstrap', async (req, res, _body, user) => {
+  if (!user) return send(res, 401, { error: 'Not signed in.' });
+  send(res, 200, snapshotFor(user.id));
+});
+
+// ─── Notifications ────────────────────────────────────────────────────────────
+route('POST', '/api/notifications/read', async (req, res, body, user) => {
+  if (!user) return send(res, 401, { error: 'Not signed in.' });
+  if (body.all) db.notifications.forEach(n => { if (n.userId === user.id) n.read = true; });
+  else (body.ids || []).forEach(id => {
+    const n = db.notifications.find(x => x.id === id && x.userId === user.id);
+    if (n) n.read = true;
+  });
+  persist();
+  broadcastSnapshot();
+  send(res, 200, { ok: true, snapshot: snapshotFor(user.id) });
+});
+
+// ─── Tasks ────────────────────────────────────────────────────────────────────
+function canManageTask(user, task) {
+  if (user.role === 'ceo') return true;
+  if (user.role === 'team_lead') return task.department === user.department;
+  return false;
+}
+
+route('POST', '/api/tasks', async (req, res, body, user) => {
+  if (!user) return send(res, 401, { error: 'Not signed in.' });
+  if (user.role === 'employee') return send(res, 403, { error: 'Only cofounders and team leads can create tasks.' });
+  const { title, description, department, projectId, assigneeIds, priority, startDate, deadline, estimatedHours, category, referenceLinks, instructions } = body;
+  if (!title || !deadline || !department) return send(res, 400, { error: 'Title, department and deadline are required.' });
+  if (user.role === 'team_lead' && department !== user.department)
+    return send(res, 403, { error: 'Team leads can only create tasks for their own department.' });
+  const assignees = Array.isArray(assigneeIds) ? assigneeIds.filter(id => findUser(id)) : [];
+  if (!assignees.length) return send(res, 400, { error: 'Assign at least one person or the whole team.' });
+  const task = {
+    id: uid('task'), title: String(title).trim(),
+    description: String(description || 'No description provided.'),
+    department, projectId: projectId || undefined,
+    assigneeIds: assignees, creatorId: user.id,
+    priority: priority || 'medium', status: 'todo',
+    startDate: startDate || today(), deadline,
+    estimatedHours: Number(estimatedHours) || 8,
+    category: category || 'General',
+    referenceLinks: Array.isArray(referenceLinks) ? referenceLinks : [],
+    attachments: [], instructions: instructions || undefined,
+    comments: [], createdAt: now(), updatedAt: now(),
+  };
+  db.tasks.unshift(task);
+  activity(user.id, 'task_update', `${user.name} created task "${task.title}"`, task.id);
+  assignees.forEach(id => id !== user.id && notify(id, 'task_assigned', 'New task assigned',
+    `${user.name} assigned you "${task.title}". Deadline: ${task.deadline}.`, { id: task.id, type: 'task' }));
+  persist(); broadcastSnapshot();
+  send(res, 200, { task, snapshot: snapshotFor(user.id) });
+});
+
+route('PATCH', '/api/tasks/:id', async (req, res, body, user, _token, params) => {
+  if (!user) return send(res, 401, { error: 'Not signed in.' });
+  const task = db.tasks.find(t => t.id === params.id);
+  if (!task) return send(res, 404, { error: 'Task not found.' });
+  const isAssignee = task.assigneeIds.includes(user.id);
+  const manager = canManageTask(user, task);
+  if (!manager && !isAssignee) return send(res, 403, { error: 'You cannot modify this task.' });
+
+  const restricted = ['deadline', 'priority', 'assigneeIds', 'department', 'projectId'];
+  for (const key of restricted) {
+    if (key in body && !manager) return send(res, 403, { error: `Only cofounders or your team lead can change the ${key === 'assigneeIds' ? 'assignment' : key}.` });
+  }
+  const before = { status: task.status, priority: task.priority, deadline: task.deadline };
+  ['title', 'description', 'status', 'priority', 'deadline', 'startDate', 'estimatedHours',
+   'category', 'referenceLinks', 'attachments', 'instructions', 'assigneeIds', 'projectId'].forEach(k => {
+    if (k in body) task[k] = body[k];
+  });
+  task.updatedAt = now();
+
+  if (body.status && body.status !== before.status) {
+    activity(user.id, 'task_update', `${user.name} moved "${task.title}" to ${String(body.status).replace(/_/g, ' ')}`, task.id);
+    task.assigneeIds.forEach(id => id !== user.id && notify(id,
+      body.status === 'completed' ? 'task_completed' : 'task_assigned',
+      body.status === 'completed' ? 'Task completed' : 'Task status changed',
+      `${user.name} moved "${task.title}" to ${String(body.status).replace(/_/g, ' ')}.`,
+      { id: task.id, type: 'task' }));
+  }
+  if ('priority' in body && body.priority !== before.priority) {
+    activity(user.id, 'deadline', `${user.name} set "${task.title}" priority to ${body.priority}`, task.id);
+    task.assigneeIds.forEach(id => id !== user.id && notify(id, 'deadline_changed', 'Task priority changed',
+      `${user.name} changed "${task.title}" to ${body.priority} priority.`, { id: task.id, type: 'task' }));
+  }
+  if ('deadline' in body && body.deadline !== before.deadline) {
+    activity(user.id, 'deadline', `${user.name} changed the deadline of "${task.title}"`, task.id);
+    task.assigneeIds.forEach(id => id !== user.id && notify(id, 'deadline_changed', 'Deadline changed',
+      `The deadline for "${task.title}" is now ${body.deadline}.`, { id: task.id, type: 'task' }));
+  }
+  persist(); broadcastSnapshot();
+  send(res, 200, { task, snapshot: snapshotFor(user.id) });
+});
+
+route('POST', '/api/tasks/:id/comments', async (req, res, body, user, _token, params) => {
+  if (!user) return send(res, 401, { error: 'Not signed in.' });
+  const task = db.tasks.find(t => t.id === params.id);
+  if (!task) return send(res, 404, { error: 'Task not found.' });
+  const content = String(body.content || '').trim();
+  if (!content) return send(res, 400, { error: 'Comment cannot be empty.' });
+  task.comments.push({ id: uid('c'), authorId: user.id, content, createdAt: now() });
+  task.updatedAt = now();
+  activity(user.id, 'task_update', `${user.name} commented on "${task.title}"`, task.id);
+  task.assigneeIds.forEach(id => {
+    if (id === user.id) return;
+    const assignee = findUser(id);
+    const mentioned = assignee && content.includes(assignee.name.split(' ')[0]);
+    notify(id, mentioned ? 'mention' : 'new_comment', mentioned ? 'You were mentioned' : 'New comment',
+      `${user.name} commented on "${task.title}": ${content.slice(0, 60)}${content.length > 60 ? '…' : ''}`,
+      { id: task.id, type: 'task' });
+  });
+  persist(); broadcastSnapshot();
+  send(res, 200, { task, snapshot: snapshotFor(user.id) });
+});
+
+// ─── Projects ──────────────────────────────────────────────────────────────────
+route('POST', '/api/projects', async (req, res, body, user) => {
+  if (!user) return send(res, 401, { error: 'Not signed in.' });
+  if (user.role !== 'ceo') return send(res, 403, { error: 'Only cofounders can create projects.' });
+  const { title, description, departmentIds, deadline } = body;
+  if (!title || !deadline || !Array.isArray(departmentIds) || !departmentIds.length)
+    return send(res, 400, { error: 'Title, participating departments and deadline are required.' });
+  const members = new Set([user.id]);
+  db.users.forEach(u => { if (departmentIds.includes(u.department) && u.role !== 'ceo') members.add(u.id); });
+  const project = {
+    id: uid('proj'), title: String(title).trim(), description: String(description || 'No description provided.'),
+    ownerId: user.id, departmentIds, memberIds: [...members],
+    status: 'active', startDate: today(), deadline,
+    milestones: [], taskIds: [], discussions: [], sharedFiles: [],
+    createdAt: now(), isCrossTeam: departmentIds.length > 1,
+  };
+  db.projects.unshift(project);
+  activity(user.id, 'collaboration', `${user.name} created ${project.isCrossTeam ? 'cross-team ' : ''}project "${project.title}"`, project.id);
+  project.memberIds.forEach(id => id !== user.id && notify(id, 'added_to_project', 'Added to a project',
+    `You were added to "${project.title}".`, { id: project.id, type: 'project' }));
+  persist(); broadcastSnapshot();
+  send(res, 200, { project, snapshot: snapshotFor(user.id) });
+});
+
+route('PATCH', '/api/projects/:id', async (req, res, body, user, _token, params) => {
+  if (!user) return send(res, 401, { error: 'Not signed in.' });
+  const project = db.projects.find(p => p.id === params.id);
+  if (!project) return send(res, 404, { error: 'Project not found.' });
+  if (user.role !== 'ceo' && user.id !== project.ownerId)
+    return send(res, 403, { error: 'Only cofounders or the project owner can edit this project.' });
+  ['title', 'description', 'status', 'deadline', 'departmentIds', 'memberIds', 'milestones', 'isCrossTeam', 'taskIds'].forEach(k => {
+    if (k in body) project[k] = body[k];
+  });
+  if (Array.isArray(body.departmentIds)) project.isCrossTeam = body.departmentIds.length > 1;
+  persist(); broadcastSnapshot();
+  send(res, 200, { project, snapshot: snapshotFor(user.id) });
+});
+
+route('POST', '/api/projects/:id/discussions', async (req, res, body, user, _token, params) => {
+  if (!user) return send(res, 401, { error: 'Not signed in.' });
+  const project = db.projects.find(p => p.id === params.id);
+  if (!project) return send(res, 404, { error: 'Project not found.' });
+  if (!project.memberIds.includes(user.id) && user.role !== 'ceo')
+    return send(res, 403, { error: 'You are not a member of this project.' });
+  const content = String(body.content || '').trim();
+  if (!content) return send(res, 400, { error: 'Message cannot be empty.' });
+  project.discussions.push({ id: uid('d'), authorId: user.id, content, createdAt: now() });
+  activity(user.id, 'collaboration', `${user.name} posted in "${project.title}" discussion`, project.id);
+  project.memberIds.forEach(id => {
+    if (id === user.id) return;
+    const member = findUser(id);
+    if (member && content.includes(member.name.split(' ')[0])) {
+      notify(id, 'mention', 'You were mentioned',
+        `${user.name} mentioned you in "${project.title}" discussion.`, { id: project.id, type: 'project' });
+    }
+  });
+  persist(); broadcastSnapshot();
+  send(res, 200, { project, snapshot: snapshotFor(user.id) });
+});
+
+// ─── Daily reports ─────────────────────────────────────────────────────────────
+route('POST', '/api/reports', async (req, res, body, user) => {
+  if (!user) return send(res, 401, { error: 'Not signed in.' });
+  const r = body.report || body;
+  if (!r.workedOn || !r.accomplishments) return send(res, 400, { error: 'Work summary and accomplishments are required.' });
+  const report = {
+    id: uid('dr'), employeeId: user.id, date: r.date || today(),
+    workedOn: String(r.workedOn), taskIds: Array.isArray(r.taskIds) ? r.taskIds : [],
+    accomplishments: String(r.accomplishments), pending: String(r.pending || ''),
+    tomorrowPlan: String(r.tomorrowPlan || ''),
+    hasBlocker: !!r.hasBlocker, blockerDescription: r.blockerDescription || undefined,
+    hoursSpent: Number(r.hoursSpent) || 0,
+    evidences: Array.isArray(r.evidences) ? r.evidences : [],
+    additionalComments: r.additionalComments || undefined,
+    status: 'pending', feedback: undefined, reviewedBy: undefined,
+    submittedAt: now(), isDraft: !!r.isDraft,
+  };
+  db.reports.unshift(report);
+  if (!report.isDraft) {
+    activity(user.id, 'submission', `${user.name} submitted a daily work report`, report.id);
+    cofounders().forEach(cf => cf.id !== user.id && notify(cf.id, 'report_submitted', 'Daily report submitted',
+      `${user.name} (${user.department}) submitted today's work report.`, { id: report.id, type: 'report' }));
+    const lead = deptLead(user.department);
+    if (lead && lead.id !== user.id) notify(lead.id, 'report_submitted', 'Daily report submitted',
+      `${user.name} submitted today's work report for your review.`, { id: report.id, type: 'report' });
+    if (user.managerId && user.managerId !== user.id)
+      notify(user.managerId, 'report_submitted', 'Daily report submitted',
+        `${user.name} submitted today's work report for your review.`, { id: report.id, type: 'report' });
+  }
+  persist(); broadcastSnapshot();
+  send(res, 200, { report, snapshot: snapshotFor(user.id) });
+});
+
+route('PATCH', '/api/reports/:id', async (req, res, body, user, _token, params) => {
+  if (!user) return send(res, 401, { error: 'Not signed in.' });
+  const report = db.reports.find(x => x.id === params.id);
+  if (!report) return send(res, 404, { error: 'Report not found.' });
+  const employee = findUser(report.employeeId);
+  const canReview = user.role === 'ceo' || (user.role === 'team_lead' && employee && employee.department === user.department);
+  if (!canReview) return send(res, 403, { error: 'Only cofounders or the employee\'s team lead can review reports.' });
+  if (body.status) report.status = body.status === 'approved' ? 'approved' : body.status === 'changes_requested' ? 'changes_requested' : 'pending';
+  if ('feedback' in body) report.feedback = body.feedback || undefined;
+  report.reviewedBy = user.id;
+  activity(user.id, 'submission', `${user.name} ${report.status === 'approved' ? 'approved' : 'reviewed'} ${employee?.name}'s daily report`, report.id);
+  notify(report.employeeId,
+    report.status === 'approved' ? 'work_approved' : 'changes_requested',
+    report.status === 'approved' ? 'Work report approved' : 'Changes requested',
+    `${user.name} ${report.status === 'approved' ? 'approved' : 'requested changes on'} your daily report.${report.feedback ? ` Feedback: ${report.feedback}` : ''}`,
+    { id: report.id, type: 'report' });
+  persist(); broadcastSnapshot();
+  send(res, 200, { report, snapshot: snapshotFor(user.id) });
+});
+
+// ─── Teams (workspaces) ────────────────────────────────────────────────────────
+route('POST', '/api/teams', async (req, res, body, user) => {
+  if (!user) return send(res, 401, { error: 'Not signed in.' });
+  if (user.role !== 'ceo') return send(res, 403, { error: 'Only cofounders can create team workspaces.' });
+  const { name, description, leadId, memberIds } = body;
+  if (!name || !leadId) return send(res, 400, { error: 'Team name and team lead are required.' });
+  if (findTeamByName(name)) return send(res, 409, { error: 'A team workspace with this name already exists.' });
+  const lead = findUser(leadId);
+  if (!lead) return send(res, 400, { error: 'Selected team lead was not found.' });
+  const members = Array.from(new Set([leadId, ...(Array.isArray(memberIds) ? memberIds : [])]));
+  const team = { id: uid('t'), name: String(name).trim(), description: String(description || 'No description provided.'), leadId, memberIds: members, createdAt: today() };
+  db.teams.push(team);
+  lead.role = 'team_lead';
+  members.forEach(id => {
+    const u = findUser(id);
+    if (u) { u.department = team.name; if (u.role === 'team_lead' && id !== leadId) u.role = 'employee'; }
+    if (id !== user.id) notify(id, 'added_to_project', 'New team workspace',
+      `You now have access to the ${team.name} workspace.`, { id: team.id, type: 'project' });
+  });
+  activity(user.id, 'collaboration', `${user.name} created the ${team.name} workspace`, team.id);
+  persist(); broadcastSnapshot();
+  send(res, 200, { team, snapshot: snapshotFor(user.id) });
+});
+
+route('PATCH', '/api/teams/:id', async (req, res, body, user, _token, params) => {
+  if (!user) return send(res, 401, { error: 'Not signed in.' });
+  const team = db.teams.find(t => t.id === params.id);
+  if (!team) return send(res, 404, { error: 'Team not found.' });
+  if (user.role !== 'ceo') return send(res, 403, { error: 'Only cofounders can manage workspace access.' });
+
+  if ('name' in body && body.name && body.name !== team.name) {
+    if (findTeamByName(body.name)) return send(res, 409, { error: 'A team with this name already exists.' });
+    const old = team.name;
+    team.name = String(body.name).trim();
+    team.memberIds.concat([team.leadId]).forEach(id => {
+      const u = findUser(id); if (u && u.department === old) u.department = team.name;
+    });
+    db.tasks.forEach(t => { if (t.department === old) t.department = team.name; });
+    db.projects.forEach(p => { p.departmentIds = p.departmentIds.map(d => d === old ? team.name : d); });
+    db.users.forEach(u => { if (u.department === old) u.department = team.name; });
+  }
+  if ('description' in body) team.description = body.description;
+  if ('leadId' in body && body.leadId) {
+    const oldLead = findUser(team.leadId);
+    if (oldLead && oldLead.role === 'team_lead' && !db.teams.some(t => t.leadId === oldLead.id && t.id !== team.id)) oldLead.role = 'employee';
+    team.leadId = body.leadId;
+    const lead = findUser(body.leadId);
+    if (lead) { lead.role = 'team_lead'; lead.department = team.name; if (!team.memberIds.includes(lead.id)) team.memberIds.push(lead.id); }
+    notify(body.leadId, 'added_to_project', 'You are now a team lead',
+      `You lead the ${team.name} workspace.`, { id: team.id, type: 'project' });
+  }
+  if (Array.isArray(body.memberIds)) {
+    const added = body.memberIds.filter(id => !team.memberIds.includes(id));
+    const removed = team.memberIds.filter(id => !body.memberIds.includes(id) && id !== team.leadId);
+    team.memberIds = Array.from(new Set([team.leadId, ...body.memberIds]));
+    added.forEach(id => {
+      const u = findUser(id);
+      if (u) u.department = team.name;
+      if (id !== user.id) notify(id, 'added_to_project', 'Workspace access granted',
+        `You were added to the ${team.name} workspace.`, { id: team.id, type: 'project' });
+    });
+    removed.forEach(id => notify(id, 'added_to_project', 'Workspace access removed',
+      `You were removed from the ${team.name} workspace.`, { id: team.id, type: 'project' }));
+  }
+  activity(user.id, 'collaboration', `${user.name} updated the ${team.name} workspace`, team.id);
+  persist(); broadcastSnapshot();
+  send(res, 200, { team, snapshot: snapshotFor(user.id) });
+});
+
+route('DELETE', '/api/teams/:id', async (req, res, _body, user, _token, params) => {
+  if (!user) return send(res, 401, { error: 'Not signed in.' });
+  if (user.role !== 'ceo') return send(res, 403, { error: 'Only cofounders can delete workspaces.' });
+  const idx = db.teams.findIndex(t => t.id === params.id);
+  if (idx === -1) return send(res, 404, { error: 'Team not found.' });
+  const [team] = db.teams.splice(idx, 1);
+  activity(user.id, 'collaboration', `${user.name} deleted the ${team.name} workspace`, team.id);
+  persist(); broadcastSnapshot();
+  send(res, 200, { ok: true, snapshot: snapshotFor(user.id) });
+});
+
+// ─── Users (directory management) ──────────────────────────────────────────────
+route('POST', '/api/users', async (req, res, body, user) => {
+  if (!user) return send(res, 401, { error: 'Not signed in.' });
+  if (user.role !== 'ceo') return send(res, 403, { error: 'Only cofounders can add employees.' });
+  const { name, email, designation, department, role, managerId, joinDate } = body;
+  if (!name || !email || !designation || !department) return send(res, 400, { error: 'Name, email, designation and department are required.' });
+  if (db.users.some(u => u.email.toLowerCase() === String(email).toLowerCase()))
+    return send(res, 409, { error: 'An account with this email already exists.' });
+  const { salt, hash } = hashPassword('demo123');
+  const team = findTeamByName(department);
+  const newUser = {
+    id: uid('u'), name: String(name).trim(), email: String(email).trim().toLowerCase(),
+    salt, hash, role: role === 'team_lead' ? 'team_lead' : role === 'ceo' ? 'ceo' : 'employee',
+    department: team ? team.name : String(department),
+    designation: String(designation), avatar: initials(name),
+    managerId: managerId || undefined, joinDate: joinDate || today(), active: true,
+  };
+  db.users.push(newUser);
+  if (team && !team.memberIds.includes(newUser.id)) team.memberIds.push(newUser.id);
+  notify(newUser.id, 'added_to_project', 'Welcome to bynd-tracker',
+    `${user.name} created your account. Sign in with your email and password demo123.`);
+  activity(user.id, 'general', `${user.name} added ${newUser.name} to the organization`, newUser.id);
+  persist(); broadcastSnapshot();
+  send(res, 200, { user: sanitizeUser(newUser), snapshot: snapshotFor(user.id) });
+});
+
+route('PATCH', '/api/users/:id', async (req, res, body, user, _token, params) => {
+  if (!user) return send(res, 401, { error: 'Not signed in.' });
+  const target = findUser(params.id);
+  if (!target) return send(res, 404, { error: 'User not found.' });
+  const self = user.id === target.id;
+  if (!self && user.role !== 'ceo') return send(res, 403, { error: 'You can only edit your own profile.' });
+  if (!self) {
+    if ('role' in body && !['employee', 'team_lead', 'ceo'].includes(body.role)) return send(res, 400, { error: 'Invalid role.' });
+    ['name', 'designation', 'department', 'role', 'managerId', 'active', 'joinDate', 'email'].forEach(k => {
+      if (k in body) {
+        target[k] = k === 'active' ? !!body.active : k === 'managerId' ? (body.managerId || undefined) : body[k];
+      }
+    });
+    if ('department' in body) {
+      const team = findTeamByName(body.department);
+      db.teams.forEach(t => {
+        const inTeam = t.name === (team ? team.name : body.department);
+        t.memberIds = inTeam
+          ? Array.from(new Set([...t.memberIds, target.id]))
+          : t.memberIds.filter(id => id !== target.id);
+      });
+    }
+    if ('active' in body && !body.active) notify(target.id, 'deadline_changed', 'Account deactivated',
+      `Your account was deactivated by ${user.name}.`);
+    activity(user.id, 'general', `${user.name} updated ${target.name}'s profile`, target.id);
+  } else {
+    // self-service profile edits only
+    if ('name' in body && body.name) target.name = String(body.name).trim();
+    if ('designation' in body && body.designation) target.designation = String(body.designation);
+    if ('avatar' in body && body.avatar) target.avatar = body.avatar;
+    if ('role' in body || 'active' in body || 'department' in body)
+      return send(res, 403, { error: 'Role, department and status changes require a cofounder.' });
+  }
+  persist(); broadcastSnapshot();
+  send(res, 200, { user: sanitizeUser(target), snapshot: snapshotFor(user.id) });
+});
+
+// ─── Server ────────────────────────────────────────────────────────────────────
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://localhost:${PORT}`);
+  const pathname = url.pathname;
+
+  if (pathname === '/events') {
+    const user = authUser(req, url);
+    if (!user) return send(res, 401, { error: 'Not signed in.' });
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-store',
+      Connection: 'keep-alive',
+    });
+    res.write(`event: hello\ndata: ${JSON.stringify({ userId: user.id })}\n\n`);
+    const client = { res, userId: user.id };
+    sseClients.add(client);
+    req.on('close', () => sseClients.delete(client));
+    return;
+  }
+
+  if (!pathname.startsWith('/api/')) return send(res, 404, { error: 'Not found.' });
+
+  const match = matchRoute(req.method, pathname);
+  if (!match) return send(res, 404, { error: 'No such endpoint.' });
+
+  let body = {};
+  if (req.method === 'POST' || req.method === 'PATCH' || req.method === 'PUT') {
+    try { body = await readBody(req); }
+    catch (err) { return send(res, err.status || 400, { error: err.message }); }
+  }
+  const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || url.searchParams.get('token') || '';
+  const user = authUser(req, url);
+  try {
+    await match.handler(req, res, body, user, token, match.params);
+  } catch (err) {
+    console.error('[api]', req.method, pathname, err);
+    if (!res.headersSent) send(res, 500, { error: 'Unexpected server error.' });
+  }
+});
+
+load();
+server.listen(PORT, () => console.log(`bynd-tracker realtime server listening on http://localhost:${PORT}`));
