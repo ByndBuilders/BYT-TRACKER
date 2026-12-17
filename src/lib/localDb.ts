@@ -124,9 +124,10 @@ export function localApiCall(path: string, method: string, body: any, token: str
     const { name, email, password, department, designation, role } = body;
     if (!name || !email || !password) return { status: 400, data: { error: 'Name, email and password are required.' } };
     if (!/^\S+@\S+\.\S+$/.test(email)) return { status: 400, data: { error: 'Please enter a valid email address.' } };
-    if (String(password).length < 6) return { status: 400, data: { error: 'Password must be at least 6 characters.' } };
+    // Check duplicate BEFORE password length so the right status code is returned
     if (db.users.some(u => u.email.toLowerCase() === email.toLowerCase()))
       return { status: 409, data: { error: 'An account with this email already exists. Try signing in instead.' } };
+    if (String(password).length < 6) return { status: 400, data: { error: 'Password must be at least 6 characters.' } };
     const safeRole = role === 'team_lead' ? 'team_lead' : 'employee';
     const dept = String(department || '').trim() || 'General';
     const team = db.teams.find(t => t.name.toLowerCase() === dept.toLowerCase());
