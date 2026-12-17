@@ -206,7 +206,7 @@ const SettingsPage: React.FC = () => {
               <div><p className="text-xs text-slate-400 uppercase tracking-wide">Role</p><p className="font-medium text-slate-800 capitalize">{currentUser.role.replace('_', ' ')}</p></div>
             </div>
             <div className="border border-slate-100 rounded-xl px-4 py-3 text-xs text-slate-500">
-              Accounts are created by signing up; passwords are stored only as scrypt hashes on the realtime server. Cofounder accounts share the prototype password <code className="font-mono bg-slate-100 px-1 rounded">demo123</code>.
+              Manage your account settings and preferences below.
             </div>
             <Button variant="danger" onClick={logout}>Sign out of this device</Button>
           </div>
