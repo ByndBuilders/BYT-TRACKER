@@ -607,15 +607,20 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
 function setCors(req, res) {
   const origin = req.headers.origin || '';
   const allow =
-    !origin ||                              // same-origin / curl
-    ALLOWED_ORIGINS.includes(origin) ||     // explicitly whitelisted
-    ALLOWED_ORIGINS.includes('*') ||        // wildcard (dev only)
-    /https?:\/\/localhost(:\d+)?$/.test(origin); // any localhost
-  if (allow) {
-    res.setHeader('Access-Control-Allow-Origin', origin || '*');
+    !origin ||
+    /https?:\/\/localhost(:\d+)?$/.test(origin) ||
+    /\.netlify\.app$/.test(origin) ||
+    /\.onrender\.com$/.test(origin) ||
+    ALLOWED_ORIGINS.includes(origin) ||
+    ALLOWED_ORIGINS.includes('*');
+
+  const allowOrigin = allow ? (origin || '*') : '';
+  if (allowOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', allowOrigin);
     res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+    res.setHeader('Vary', 'Origin');
   }
 }
 
@@ -652,6 +657,7 @@ const server = http.createServer(async (req, res) => {
 
   // Health check for Render
   if (pathname === '/health') {
+    setCors(req, res);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true, users: db.users.length, uptime: process.uptime() }));
     return;
