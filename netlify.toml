@@ -2,6 +2,10 @@
   publish = "dist"
   command = "npm run build"
 
+# VITE_API_URL is set in Netlify UI → Site Settings → Environment Variables
+# to your Render service URL, e.g.:  https://bynd-tracker-api.onrender.com
+# The build bakes it into the JS bundle.
+
 [[redirects]]
   from = "/*"
   to = "/index.html"

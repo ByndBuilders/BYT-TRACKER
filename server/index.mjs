@@ -9,7 +9,11 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT ? Number(process.env.PORT) : 8787;
-const DB_FILE = path.join(__dirname, 'db.json');
+// On Render, use the mounted persistent disk at /data so data survives deploys.
+const DB_FILE = process.env.DB_PATH || path.join(
+  process.env.RENDER ? '/data' : __dirname,
+  'db.json'
+);
 
 // ─── Seeded cofounders (shared prototype password: demo123) ──────────────────
 const COFOUNDERS = [
@@ -123,7 +127,11 @@ setInterval(() => {
 // ─── HTTP plumbing ────────────────────────────────────────────────────────────
 function send(res, code, obj) {
   const body = JSON.stringify(obj);
-  res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.writeHead(code, {
+    'Content-Type': 'application/json',
+    'Cache-Control': 'no-store',
+    'Content-Length': Buffer.byteLength(body),
+  });
   res.end(body);
 }
 
@@ -592,10 +600,38 @@ route('PATCH', '/api/users/:id', async (req, res, body, user, _token, params) =>
   send(res, 200, { user: sanitizeUser(target), snapshot: snapshotFor(user.id) });
 });
 
+// ─── CORS headers ─────────────────────────────────────────────────────────────
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
+  .split(',').map(s => s.trim()).filter(Boolean);
+
+function setCors(req, res) {
+  const origin = req.headers.origin || '';
+  const allow =
+    !origin ||                              // same-origin / curl
+    ALLOWED_ORIGINS.includes(origin) ||     // explicitly whitelisted
+    ALLOWED_ORIGINS.includes('*') ||        // wildcard (dev only)
+    /https?:\/\/localhost(:\d+)?$/.test(origin); // any localhost
+  if (allow) {
+    res.setHeader('Access-Control-Allow-Origin', origin || '*');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+  }
+}
+
 // ─── Server ────────────────────────────────────────────────────────────────────
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   const pathname = url.pathname;
+
+  setCors(req, res);
+
+  // Handle CORS preflight
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
 
   if (pathname === '/events') {
     const user = authUser(req, url);
@@ -603,12 +639,21 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-store',
-      Connection: 'keep-alive',
+      'Connection': 'keep-alive',
+      'Access-Control-Allow-Origin': req.headers.origin || '*',
+      'Access-Control-Allow-Credentials': 'true',
     });
     res.write(`event: hello\ndata: ${JSON.stringify({ userId: user.id })}\n\n`);
     const client = { res, userId: user.id };
     sseClients.add(client);
     req.on('close', () => sseClients.delete(client));
+    return;
+  }
+
+  // Health check for Render
+  if (pathname === '/health') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, users: db.users.length, uptime: process.uptime() }));
     return;
   }
 

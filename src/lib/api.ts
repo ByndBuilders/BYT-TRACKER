@@ -1,14 +1,16 @@
 /**
  * API client — dual mode:
- *   SERVER mode: realtime Node server reachable on the same origin (:8787 proxied locally).
- *   LOCAL mode:  no server (Netlify static deploy). All calls handled by localStorage via localDb.ts.
- *
- * Detection: we probe /api/bootstrap and check the response is valid JSON from OUR server
- * (contains the "users" key). Netlify's own 404 HTML page fails that check → LOCAL mode.
+ *   SERVER mode: Render backend reachable (VITE_API_URL set) or local dev proxy.
+ *   LOCAL mode:  no server reachable → localStorage via localDb.ts.
  */
 import { localApiCall } from './localDb';
 
 const TOKEN_KEY = 'bynd_token';
+
+// VITE_API_URL is set at Netlify build time to the Render service URL.
+// e.g. https://bynd-tracker-api.onrender.com
+// Empty string = same-origin (local dev, Vite proxy).
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -26,42 +28,28 @@ export class ApiError extends Error {
   }
 }
 
-// ── Mode detection ──────────────────────────────────────────────────────────
-// Cached across the whole session. Never changes once set.
+// ── Mode detection ────────────────────────────────────────────────────────────
 let _mode: 'server' | 'local' | null = null;
 let _probePromise: Promise<'server' | 'local'> | null = null;
 
-function detectMode(): Promise<'server' | 'local'> {
+export function detectMode(): Promise<'server' | 'local'> {
   if (_mode) return Promise.resolve(_mode);
   if (_probePromise) return _probePromise;
 
   _probePromise = (async () => {
     try {
-      const res = await fetch('/api/bootstrap', {
+      const probeUrl = API_BASE ? `${API_BASE}/health` : '/health';
+      const res = await fetch(probeUrl, {
         method: 'GET',
-        signal: AbortSignal.timeout(1500),
-        headers: getToken() ? { Authorization: `Bearer ${getToken()}` } : {},
+        signal: AbortSignal.timeout(5000),
       });
-      // Must be JSON and must come from our server.
-      // Netlify 404 returns HTML — that parse will throw → local mode.
-      const contentType = res.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
-        _mode = 'local';
-        return 'local';
-      }
+      const ct = res.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) { _mode = 'local'; return 'local'; }
       const data = await res.json();
-      // Our server always returns either { users:[] } (200) or { error:string } (401).
-      // Netlify's CDN never returns either of those.
-      if ('users' in data || 'error' in data) {
-        _mode = 'server';
-        return 'server';
-      }
-      _mode = 'local';
-      return 'local';
+      if (data?.ok === true) { _mode = 'server'; return 'server'; }
+      _mode = 'local'; return 'local';
     } catch {
-      // Network error, timeout, or JSON parse failure → no server
-      _mode = 'local';
-      return 'local';
+      _mode = 'local'; return 'local';
     }
   })();
 
@@ -69,41 +57,33 @@ function detectMode(): Promise<'server' | 'local'> {
 }
 
 export interface Snapshot {
-  users: any[];
-  teams: any[];
-  tasks: any[];
-  projects: any[];
-  reports: any[];
-  notifications: any[];
-  activityFeed: any[];
-  me: any | null;
+  users: any[]; teams: any[]; tasks: any[]; projects: any[];
+  reports: any[]; notifications: any[]; activityFeed: any[]; me: any | null;
 }
 
-// Exported so main.tsx can kick off detection before any form submission
-export { detectMode };
+// ── Main API caller ───────────────────────────────────────────────────────────
 export async function api<T = any>(
   path: string,
   options: { method?: string; body?: unknown } = {},
 ): Promise<T> {
   const method = options.method || (options.body !== undefined ? 'POST' : 'GET');
-  const token  = getToken();
-
+  const token = getToken();
   const mode = await detectMode();
 
   if (mode === 'server') {
-    // ── Real realtime server ────────────────────────────────────────────────
+    const url = API_BASE ? `${API_BASE}${path}` : path;
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (token) headers.Authorization = `Bearer ${token}`;
 
     let res: Response;
     try {
-      res = await fetch(path, {
+      res = await fetch(url, {
         method,
         headers,
         body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
       });
     } catch {
-      // Server disappeared mid-session → fall back to local for this request
+      // Server unreachable mid-session → fall to local
       _mode = 'local';
       return api<T>(path, options);
     }
@@ -119,11 +99,9 @@ export async function api<T = any>(
       throw new ApiError(data.error || `Request failed (${res.status})`, res.status);
     }
     return data as T;
-
   } else {
-    // ── localStorage backend (Netlify / offline) ───────────────────────────
+    // localStorage backend
     const { status, data } = localApiCall(path, method, options.body ?? {}, token);
-
     if (status >= 400) {
       if (status === 401 && !path.startsWith('/api/auth')) {
         setToken(null);
@@ -135,14 +113,13 @@ export async function api<T = any>(
   }
 }
 
-// ── SSE / local realtime ─────────────────────────────────────────────────────
+// ── SSE / realtime ────────────────────────────────────────────────────────────
 export function subscribeRealtime(handlers: {
   onSnapshot?: () => void;
   onNotification?: (payload: { userId: string; notification: any }) => void;
   onDown?: () => void;
 }): () => void {
   if (_mode !== 'server') {
-    // Local mode: re-hydrate on focus or storage changes (multi-tab sync)
     const refresh = () => handlers.onSnapshot?.();
     window.addEventListener('focus', refresh);
     window.addEventListener('storage', refresh);
@@ -155,14 +132,18 @@ export function subscribeRealtime(handlers: {
   const token = getToken();
   if (!token) return () => {};
 
+  // SSE endpoint — use API_BASE if set
+  const sseUrl = API_BASE
+    ? `${API_BASE}/events?token=${encodeURIComponent(token)}`
+    : `/events?token=${encodeURIComponent(token)}`;
+
   let es: EventSource | null = null;
   let closed = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
   const connect = () => {
     if (closed) return;
-    es = new EventSource(`/events?token=${encodeURIComponent(token)}`);
-
+    es = new EventSource(sseUrl);
     es.addEventListener('snapshot', () => handlers.onSnapshot?.());
     es.addEventListener('notification', e => {
       try { handlers.onNotification?.(JSON.parse((e as MessageEvent).data)); } catch {}
@@ -177,7 +158,6 @@ export function subscribeRealtime(handlers: {
   };
 
   connect();
-
   return () => {
     closed = true;
     if (retryTimer) clearTimeout(retryTimer);
