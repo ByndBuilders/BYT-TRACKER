@@ -82,7 +82,9 @@ const main = async () => {
   check('report submitted', r.status === 200);
   const reportId = r.data.report?.id;
   r = await call(`/api/reports/${reportId}`, { method: 'PATCH', token: ut, body: { status: 'approved', feedback: 'Nice work' } });
-  check('team lead approves report', r.status === 200 && r.data.report.status === 'approved');
+  check('team lead cannot approve a report', r.status === 403 && /cofounder/i.test(r.data.error || ''), `${r.status} ${r.data.error || ''}`);
+  r = await call(`/api/reports/${reportId}`, { method: 'PATCH', token: ct, body: { status: 'approved', feedback: 'Nice work' } });
+  check('cofounder approves report', r.status === 200 && r.data.report.status === 'approved', r.data.error || '');
   r = await call('/api/bootstrap', { token: ut2 });
   const notif = r.data.notifications?.find(n => n.type === 'work_approved');
   check('employee received approval notification', !!notif);

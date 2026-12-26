@@ -480,6 +480,9 @@ route('PATCH', '/api/reports/:id', async (req, res, body, user, _token, params) 
   const employee = findUser(report.employeeId);
   const canReview = user.role === 'ceo' || (user.role === 'team_lead' && employee && employee.department === user.department);
   if (!canReview) return send(res, 403, { error: 'Only cofounders or the employee\'s team lead can review reports.' });
+  // Approval only flows down: a team lead can request changes but cannot approve.
+  if (body.status === 'approved' && user.role !== 'ceo')
+    return send(res, 403, { error: 'Only a cofounder can approve a report. You can request changes and leave feedback.' });
   if (body.status) report.status = body.status === 'approved' ? 'approved' : body.status === 'changes_requested' ? 'changes_requested' : 'pending';
   if ('feedback' in body) report.feedback = body.feedback || undefined;
   report.reviewedBy = user.id;

@@ -44,7 +44,11 @@ export const ReportDetailModal: React.FC<ReportDetailModalProps> = ({ report, on
         reviewer ? (
           <>
             <Button variant="secondary" icon={<RotateCcw size={14} />} onClick={() => review('changes_requested')}>Request Changes</Button>
-            <Button icon={<CheckCircle2 size={14} />} onClick={() => review('approved')}>Approve</Button>
+            {currentUser.role === 'ceo' ? (
+              <Button icon={<CheckCircle2 size={14} />} onClick={() => review('approved')}>Approve</Button>
+            ) : (
+              <span className="text-xs text-slate-400 max-w-52 self-center">Only a cofounder can approve. Request changes or leave feedback.</span>
+            )}
           </>
         ) : (
           <Button variant="secondary" onClick={onClose}>Close</Button>

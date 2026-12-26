@@ -191,6 +191,12 @@ try {
   r = await call('/api/bootstrap', { token: ct });
   check('cofounder sees the report', (r.data.reports || []).some((x) => x.id === reportId));
 
+  r = await call(`/api/reports/${reportId}`, { method: 'PATCH', token: ut, body: { status: 'approved' } });
+  check('a non-cofounder cannot approve a report', r.status === 403 && /cofounder/i.test(r.data.error || ''), `${r.status} ${r.data.error || ''}`);
+
+  r = await call(`/api/reports/${reportId}`, { method: 'PATCH', token: ut, body: { status: 'changes_requested', feedback: 'Tighten the summary' } });
+  check('a non-cofounder can still request changes', r.status === 200 && r.data.report?.status === 'changes_requested', r.data.error || '');
+
   r = await call(`/api/reports/${reportId}`, { method: 'PATCH', token: ct, body: { status: 'approved', feedback: 'Looks good' } });
   check('cofounder approves the report', r.status === 200 && r.data.report?.status === 'approved');
 

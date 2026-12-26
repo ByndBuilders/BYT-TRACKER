@@ -133,9 +133,12 @@ r = call('/api/bootstrap', 'GET', {}, ct);
 const reportNotif = r.data.notifications?.find(n => n.type === 'report_submitted');
 check('cofounder notified of report', !!reportNotif);
 
-// 24. Team lead approves report
+// 24. Approval flows down: a team lead cannot approve, only a cofounder can
 r = call(`/api/reports/${reportId}`, 'PATCH', { status: 'approved', feedback: 'Great work Karan!' }, ut);
-check('team lead approves report', r.status === 200 && r.data.report?.status === 'approved');
+check('team lead cannot approve a report', r.status === 403);
+
+r = call(`/api/reports/${reportId}`, 'PATCH', { status: 'approved', feedback: 'Great work Karan!' }, ct);
+check('cofounder approves report', r.status === 200 && r.data.report?.status === 'approved');
 
 // 25. Employee receives approval notification
 r = call('/api/bootstrap', 'GET', {}, ut2);
