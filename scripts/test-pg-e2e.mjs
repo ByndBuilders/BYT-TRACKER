@@ -245,6 +245,8 @@ try {
 
   e = await call('/api/auth/login', { method: 'POST', body: { email: newAccount.email, password: newAccount.password } });
   check('the new account signs in immediately with that password', e.status === 200 && e.data.user?.role === 'ceo', e.data.error || '');
+  const riyaId = e.data.user?.id;
+  const riyaOldToken = e.data.token;
 
   e = await call('/api/users', { method: 'POST', token: ownerToken, body: newAccount });
   check('same email twice is refused with a clear message', e.status === 409 && /already exists/i.test(e.data.error || ''), e.data.error || '');
@@ -262,6 +264,25 @@ try {
   const memberToken = e.data.token;
   e = await call('/api/users', { method: 'POST', token: memberToken, body: { ...newAccount, email: 'sneaky@example.com' } });
   check('a non-owner cannot create accounts', e.status === 403, e.data.error || '');
+
+  // ── owner resets a password on an existing account ──
+  e = await call(`/api/users/${riyaId}/password`, { method: 'POST', token: ownerToken, body: { password: 'resetpass456' } });
+  check('owner can reset an existing password', e.status === 200 && e.data.ok === true, e.data.error || '');
+
+  e = await call('/api/auth/login', { method: 'POST', body: { email: newAccount.email, password: newAccount.password } });
+  check('the old password stops working after a reset', e.status === 401, `${e.status} ${e.data.error || ''}`);
+
+  e = await call('/api/auth/login', { method: 'POST', body: { email: newAccount.email, password: 'resetpass456' } });
+  check('the reset password signs in straight away', e.status === 200, e.data.error || '');
+
+  e = await call('/api/bootstrap', { token: riyaOldToken });
+  check('sessions opened with the old password are ended', e.status === 401, `${e.status}`);
+
+  e = await call(`/api/users/${riyaId}/password`, { method: 'POST', token: memberToken, body: { password: 'whatever123' } });
+  check('a non-owner cannot reset a password', e.status === 403, e.data.error || '');
+
+  e = await call(`/api/users/${riyaId}/password`, { method: 'POST', token: ownerToken, body: { password: 'short' } });
+  check('a reset password under 6 characters is refused clearly', e.status === 400 && /at least 6 characters/i.test(e.data.error || ''), e.data.error || '');
 
   e = await call('/api/auth/login', { method: 'POST', body: { email: 'owner@example.com', password: 'ownerpass123' } });
   check('real owner login works', e.status === 200 && e.data.user?.role === 'ceo');

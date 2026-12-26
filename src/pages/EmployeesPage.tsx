@@ -158,6 +158,103 @@ const EmployeeFormModal: React.FC<{
   );
 };
 
+const ResetPasswordModal: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
+  const { currentUser } = useAuth();
+  const { users, resetPassword } = useApp();
+  const { toast } = useToast();
+
+  const [userId, setUserId] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  if (!currentUser || currentUser.role !== 'ceo') return null;
+
+  // Every account, cofounders included: they are not in the grid below but still need a reset.
+  const personOptions = [
+    { value: '', label: 'Choose a person' },
+    ...users.slice().sort((a, b) => a.name.localeCompare(b.name)).map(u => ({
+      value: u.id,
+      label: `${u.name} - ${u.email}${u.role === 'ceo' ? ' (cofounder)' : u.role === 'team_lead' ? ' (team lead)' : ''}${u.active ? '' : ' - deactivated'}`,
+    })),
+  ];
+
+  const generatePassword = () => {
+    const alphabet = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const bytes = new Uint8Array(12);
+    crypto.getRandomValues(bytes);
+    setPassword(Array.from(bytes).map(b => alphabet[b % alphabet.length]).join(''));
+    setShowPassword(true);
+    setErrors(prev => ({ ...prev, password: '' }));
+  };
+
+  const submit = async () => {
+    const errs: Record<string, string> = {};
+    if (!userId) errs.person = 'Choose who this password is for';
+    if (password.length < 6) errs.password = 'Use at least 6 characters';
+    setErrors(errs);
+    setFormError('');
+    if (Object.keys(errs).length) return;
+
+    const person = users.find(u => u.id === userId);
+    try {
+      await resetPassword(userId, password);
+    } catch (err: any) {
+      setFormError(err?.message || 'The password could not be reset.');
+      return;
+    }
+    toast('Password reset', `${person?.name || 'They'} can sign in with the new password now.`);
+    setUserId('');
+    setPassword('');
+    setShowPassword(false);
+    onClose();
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} title="Reset a password" size="md"
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={submit}>Reset password</Button></>}>
+      <div className="space-y-4">
+        {formError && (
+          <div className="flex items-start gap-2 px-3.5 py-2.5 bg-red-50 border border-red-100 rounded-lg text-sm text-red-700">
+            <span>{formError}</span>
+          </div>
+        )}
+        <div>
+          <Select label="Person" value={userId} onChange={e => setUserId(e.target.value)} options={personOptions} />
+          {errors.person && <p className="text-xs text-red-600 mt-1">{errors.person}</p>}
+        </div>
+        <div>
+          <label className="text-sm font-medium text-slate-700">New password *</label>
+          <div className="flex gap-2 mt-1">
+            <div className="relative flex-1">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                onChange={e => {
+                  setPassword(e.target.value);
+                  if (errors.password) setErrors(prev => ({ ...prev, password: '' }));
+                }}
+                placeholder="At least 6 characters"
+                className={cn('w-full border rounded-lg pl-3 pr-10 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500',
+                  errors.password ? 'border-red-300' : 'border-slate-200')}
+              />
+              <button type="button" onClick={() => setShowPassword(v => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
+                {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+              </button>
+            </div>
+            <Button type="button" variant="secondary" onClick={generatePassword} icon={<KeyRound size={14} />}>Generate</Button>
+          </div>
+          {errors.password && <p className="text-xs text-red-600 mt-1">{errors.password}</p>}
+          <p className="text-xs text-slate-400 mt-1.5">
+            The old password stops working immediately and they sign in with this one. Copy it before you close this. Only cofounders can do this.
+          </p>
+        </div>
+      </div>
+    </Modal>
+  );
+};
+
 const EmployeesPage: React.FC = () => {
   const { currentUser } = useAuth();
   const { users, tasks, reports, teams, updateUser } = useApp();
@@ -170,6 +267,7 @@ const EmployeesPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState('all');
   const [confirmDeactivate, setConfirmDeactivate] = useState<User | null>(null);
+  const [resetOpen, setResetOpen] = useState(false);
 
   const scoped = useMemo(() => visibleUsers(currentUser!, users).filter(u => u.role !== 'ceo'), [users, currentUser]);
 
@@ -198,9 +296,14 @@ const EmployeesPage: React.FC = () => {
           </p>
         </div>
         {isCEO && (
-          <button onClick={() => { setEditing(null); setFormOpen(true); }} className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition-colors shadow-sm">
-            <UserPlus size={15} /> Add Employee
-          </button>
+          <div className="flex items-center gap-2">
+            <button onClick={() => setResetOpen(true)} className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200 text-slate-700 rounded-lg text-sm font-medium hover:bg-slate-50 transition-colors">
+              <KeyRound size={15} /> Reset password
+            </button>
+            <button onClick={() => { setEditing(null); setFormOpen(true); }} className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition-colors shadow-sm">
+              <UserPlus size={15} /> Add Employee
+            </button>
+          </div>
         )}
       </div>
 
@@ -268,6 +371,7 @@ const EmployeesPage: React.FC = () => {
       )}
 
       <EmployeeFormModal open={formOpen} onClose={() => { setFormOpen(false); setEditing(null); }} editing={editing} />
+      <ResetPasswordModal open={resetOpen} onClose={() => setResetOpen(false)} />
 
       {/* Deactivate confirmation */}
       <Modal open={!!confirmDeactivate} onClose={() => setConfirmDeactivate(null)} title={confirmDeactivate?.active ? 'Deactivate account?' : 'Reactivate account?'} size="sm"

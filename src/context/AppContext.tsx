@@ -71,6 +71,7 @@ interface AppContextValue {
   deleteTeam: (id: string) => Promise<void>;
   // users
   createUser: (input: UserInput) => Promise<User | null>;
+  resetPassword: (id: string, password: string) => Promise<void>;
   updateUser: (id: string, patch: Partial<User>) => Promise<void>;
 }
 
@@ -198,6 +199,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return res?.user ?? null;
   }, [mutate]);
 
+  const resetPassword = useCallback(async (id: string, password: string) => {
+    // Let the server's message reach the caller (too short, not allowed, ...)
+    await mutate(`/api/users/${id}/password`, 'POST', { password });
+  }, [mutate]);
+
   const updateUser = useCallback(async (id: string, patch: Partial<User>) => {
     try { await mutate(`/api/users/${id}`, 'PATCH', patch); } catch {}
   }, [mutate]);
@@ -217,7 +223,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     createProject, updateProject, addProjectDiscussion,
     submitReport, reviewReport,
     createTeam, updateTeam, deleteTeam,
-    createUser, updateUser,
+    createUser, updateUser, resetPassword,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

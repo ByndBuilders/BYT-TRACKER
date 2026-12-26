@@ -624,6 +624,29 @@ route('PATCH', '/api/users/:id', async (req, res, body, user, _token, params) =>
   send(res, 200, { user: sanitizeUser(target), snapshot: snapshotFor(user.id) });
 });
 
+route('POST', '/api/users/:id/password', async (req, res, body, user, _token, params) => {
+  if (!user) return send(res, 401, { error: 'Not signed in.' });
+  if (user.role !== 'ceo') return send(res, 403, { error: 'Only cofounders can reset passwords.' });
+  const target = findUser(params.id);
+  if (!target) return send(res, 404, { error: 'User not found.' });
+  const password = String(body.password || '');
+  if (password.length < 6)
+    return send(res, 400, { error: 'Use at least 6 characters. They sign in with this password straight away.' });
+  const { salt, hash } = hashPassword(password);
+  target.salt = salt;
+  target.hash = hash;
+  // A reset means the old password is gone, so sessions opened with it end too.
+  // A cofounder resetting their own password keeps their current session.
+  if (target.id !== user.id) {
+    Object.keys(db.tokens).forEach(t => { if (db.tokens[t] === target.id) delete db.tokens[t]; });
+  }
+  notify(target.id, 'general', 'Your password was reset',
+    `${user.name} set a new password for your account. Sign in with it now.`);
+  activity(user.id, 'general', `${user.name} reset the password for ${target.name}`, target.id);
+  await persist(); broadcastSnapshot();
+  send(res, 200, { ok: true, user: sanitizeUser(target), snapshot: snapshotFor(user.id) });
+});
+
 // ─── CORS headers ─────────────────────────────────────────────────────────────
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
   .split(',').map(s => s.trim()).filter(Boolean);
