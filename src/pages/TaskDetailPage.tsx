@@ -12,7 +12,7 @@ import { Avatar } from '../components/ui/Avatar';
 import { EmptyState } from '../components/ui/EmptyState';
 import { PriorityBadge, StatusBadge, OverdueBadge } from '../components/tasks/TaskBits';
 import { statusConfig } from '../utils/helpers';
-import { cn, formatDate, daysUntil, timeAgo, generateId } from '../utils/helpers';
+import { cn, formatDate, daysUntil, timeAgo, generateId, formatEstimate } from '../utils/helpers';
 import type { TaskStatus, TaskPriority } from '../types';
 
 const TaskDetailPage: React.FC = () => {
@@ -263,8 +263,8 @@ const TaskDetailPage: React.FC = () => {
               </div>
 
               <div className="flex items-center justify-between">
-                <span className="text-slate-500 flex items-center gap-1.5"><Clock size={14} /> Estimated hours</span>
-                <span className="text-slate-700 font-medium">{task.estimatedHours}h</span>
+                <span className="text-slate-500 flex items-center gap-1.5"><Clock size={14} /> Estimated time</span>
+                <span className="text-slate-700 font-medium">{formatEstimate(task.estimatedHours)}</span>
               </div>
 
               <div className="flex items-center justify-between">

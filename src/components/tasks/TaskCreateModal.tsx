@@ -30,7 +30,9 @@ export const TaskCreateModal: React.FC<TaskCreateModalProps> = ({ open, onClose,
   const [priority, setPriority] = useState<TaskPriority>('medium');
   const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
   const [deadline, setDeadline] = useState('');
-  const [estimatedHours, setEstimatedHours] = useState('8');
+  // Effort can be given in minutes or hours; it is stored in hours either way.
+  const [estimateValue, setEstimateValue] = useState('8');
+  const [estimateUnit, setEstimateUnit] = useState<'hours' | 'minutes'>('hours');
   const [category, setCategory] = useState('General');
   const [referenceLinks, setReferenceLinks] = useState<string[]>([]);
   const [newLink, setNewLink] = useState('');
@@ -101,7 +103,9 @@ export const TaskCreateModal: React.FC<TaskCreateModalProps> = ({ open, onClose,
       priority,
       startDate,
       deadline,
-      estimatedHours: Number(estimatedHours) || 8,
+      estimatedHours: estimateUnit === 'minutes'
+        ? Math.max(1, Math.round(Number(estimateValue) || 30)) / 60
+        : Math.max(0.1, Number(estimateValue) || 8),
       category,
       referenceLinks,
       instructions: instructions.trim() || undefined,
@@ -270,13 +274,31 @@ export const TaskCreateModal: React.FC<TaskCreateModalProps> = ({ open, onClose,
         </div>
 
         <div className="grid grid-cols-2 gap-4">
-          <Input
-            label="Estimated Hours"
-            type="number"
-            min="1"
-            value={estimatedHours}
-            onChange={e => setEstimatedHours(e.target.value)}
-          />
+          <div>
+            <label className="text-sm font-medium text-slate-700">Estimated time</label>
+            <div className="flex gap-2 mt-1">
+              <input
+                type="number"
+                min="1"
+                value={estimateValue}
+                onChange={e => setEstimateValue(e.target.value)}
+                className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+              <select
+                value={estimateUnit}
+                onChange={e => setEstimateUnit(e.target.value as 'hours' | 'minutes')}
+                className="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                <option value="hours">Hours</option>
+                <option value="minutes">Minutes</option>
+              </select>
+            </div>
+            <p className="text-xs text-slate-400 mt-1">
+              {estimateUnit === 'minutes'
+                ? `Shown as ${Math.max(1, Math.round(Number(estimateValue) || 0))}m`
+                : `Shown as ${Number(estimateValue) || 0}h`}
+            </p>
+          </div>
           <Select
             label="Task Category"
             value={category}
@@ -284,7 +306,7 @@ export const TaskCreateModal: React.FC<TaskCreateModalProps> = ({ open, onClose,
             options={[
               'General', 'Frontend', 'Backend', 'DevOps', 'UI/UX', 'Branding',
               'Content', 'Strategy', 'Paid Ads', 'Email', 'Enterprise', 'Onboarding',
-              'Research', 'HR', 'Procurement', 'Sales Materials',
+              'Review', 'Research', 'HR', 'Procurement', 'Sales Materials',
             ].map(c => ({ value: c, label: c }))}
           />
         </div>

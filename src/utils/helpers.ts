@@ -43,6 +43,15 @@ export function isOverdue(deadlineStr: string): boolean {
   return new Date(deadlineStr) < new Date() && deadlineStr !== '';
 }
 
+/** Estimated effort, stored in hours, shown the way a person would say it. */
+export function formatEstimate(hours?: number | null): string {
+  if (!hours || hours <= 0) return '—';
+  const minutes = Math.round(hours * 60);
+  if (minutes < 60) return `${minutes}m`;
+  const whole = Math.round(hours * 10) / 10;
+  return `${whole}h`;
+}
+
 export function daysUntil(deadlineStr: string): number {
   const deadline = new Date(deadlineStr);
   const now = new Date();

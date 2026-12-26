@@ -134,6 +134,11 @@ try {
   check('create task', r.status === 200 && !!r.data.task?.id, r.data.error || '');
   const taskId = r.data.task?.id;
 
+  // ── effort in minutes and the Review category ──
+  r = await call('/api/tasks', { method: 'POST', token: ct, body: { title: 'Review the release notes', description: 'Read and comment', department: 'Development', assigneeIds: [uid], deadline: '2027-01-22', estimatedHours: 0.5, category: 'Review' } });
+  check('a task can be estimated in minutes (0.5 hours)', r.status === 200 && r.data.task?.estimatedHours === 0.5, `est=${r.data.task?.estimatedHours} ${r.data.error || ''}`);
+  check('the Review category is accepted', r.data.task?.category === 'Review', `cat=${r.data.task?.category}`);
+
   // ── shared state: the employee's own session sees the task ──
   r = await call('/api/bootstrap', { token: ut });
   check('second client sees the task the first client created', (r.data.tasks || []).some((t) => t.id === taskId));
