@@ -561,18 +561,20 @@ route('POST', '/api/users', async (req, res, body, user) => {
   if (!user) return send(res, 401, { error: 'Not signed in.' });
   if (user.role !== 'ceo') return send(res, 403, { error: 'Only cofounders can create accounts.' });
   const { name, email, designation, department, role, managerId, joinDate, password } = body;
-  if (!name || !email || !designation || !department) return send(res, 400, { error: 'Name, email, designation and department are required.' });
+  if (!name || !email || !designation) return send(res, 400, { error: 'Name, email and designation are required.' });
   if (!/^\S+@\S+\.\S+$/.test(String(email))) return send(res, 400, { error: 'Please enter a valid email address.' });
   if (!password || String(password).length < 6)
     return send(res, 400, { error: 'Set a password of at least 6 characters — the person signs in with it straight away.' });
   if (db.users.some(u => u.email.toLowerCase() === String(email).toLowerCase()))
     return send(res, 409, { error: 'An account with this email already exists. Use a different email, or have them sign in instead.' });
   const { salt, hash } = hashPassword(String(password));
-  const team = findTeamByName(department);
+  // Department is optional: a workspace with no teams yet must still be able to add people.
+  const dept = String(department || '').trim() || 'Unassigned';
+  const team = findTeamByName(dept);
   const newUser = {
     id: uid('u'), name: String(name).trim(), email: String(email).trim().toLowerCase(),
     salt, hash, role: role === 'team_lead' ? 'team_lead' : role === 'ceo' ? 'ceo' : 'employee',
-    department: team ? team.name : String(department),
+    department: team ? team.name : dept,
     designation: String(designation), avatar: initials(name),
     managerId: managerId || undefined, joinDate: joinDate || today(), active: true,
   };

@@ -252,6 +252,12 @@ try {
   e = await call('/api/users', { method: 'POST', token: ownerToken, body: { ...newAccount, email: 'short@example.com', password: 'short' } });
   check('a password under 6 characters is refused clearly', e.status === 400 && /at least 6 characters/i.test(e.data.error || ''), e.data.error || '');
 
+  e = await call('/api/users', { method: 'POST', token: ownerToken, body: { name: 'No Department', email: 'nodept@example.com', designation: 'Designer', password: 'nodeptpass1' } });
+  check('an account can be created with no department', e.status === 200 && e.data.user?.department === 'Unassigned', `${e.data.error || ''} dept=${e.data.user?.department}`);
+
+  e = await call('/api/auth/login', { method: 'POST', body: { email: 'nodept@example.com', password: 'nodeptpass1' } });
+  check('the no-department account can sign in', e.status === 200, e.data.error || '');
+
   e = await call('/api/auth/login', { method: 'POST', body: { email: 'second@example.com', password: 'secondpass123' } });
   const memberToken = e.data.token;
   e = await call('/api/users', { method: 'POST', token: memberToken, body: { ...newAccount, email: 'sneaky@example.com' } });

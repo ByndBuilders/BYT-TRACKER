@@ -37,9 +37,12 @@ const EmployeeFormModal: React.FC<{
 
   if (!currentUser || currentUser.role !== 'ceo') return null;
 
-  const departmentOptions = teams.length
-    ? teams.map(t => ({ value: t.name, label: t.name }))
-    : [{ value: 'General', label: 'General (no team workspaces yet)' }];
+  // Department is optional: with no team workspaces yet there is nothing to pick,
+  // and blocking the form there made adding people impossible.
+  const departmentOptions = [
+    { value: '', label: 'No department yet' },
+    ...teams.map(t => ({ value: t.name, label: t.name })),
+  ];
 
   const generatePassword = () => {
     const alphabet = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -107,7 +110,14 @@ const EmployeeFormModal: React.FC<{
         </div>
         <div className="grid grid-cols-2 gap-4">
           <Input label="Designation *" value={designation} onChange={e => setDesignation(e.target.value)} error={errors.designation} placeholder="e.g., Backend Engineer" />
-          <Select label="Department" value={department} onChange={e => setDepartment(e.target.value)} options={departmentOptions} />
+          <div>
+            <Select label="Department" value={department} onChange={e => setDepartment(e.target.value)} options={departmentOptions} />
+            {teams.length === 0 && (
+              <p className="text-xs text-slate-400 mt-1">
+                No team workspaces yet — leave this blank and assign a department later, or create one under Workspace.
+              </p>
+            )}
+          </div>
         </div>
         <div className="grid grid-cols-3 gap-4">
           <Select label="Role" value={role} onChange={e => setRole(e.target.value as UserRole)} options={[
