@@ -86,6 +86,9 @@ const TaskDetailPage: React.FC = () => {
         <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap mb-2">
             <StatusBadge status={task.status} />
+        {task.status === 'in_review' && currentUser?.role !== 'ceo' && (
+          <span className="text-xs text-amber-600">Waiting for a cofounder to close this</span>
+        )}
             <PriorityBadge priority={task.priority} />
             {late && <OverdueBadge />}
             <span className="text-xs text-slate-400">Created {timeAgo(task.createdAt)}</span>
@@ -98,13 +101,22 @@ const TaskDetailPage: React.FC = () => {
         {canUpdateStatus && (
           <div className="flex items-center gap-2">
             {task.status !== 'completed' ? (
-              <select
-                value={task.status}
-                onChange={e => changeStatus(e.target.value as TaskStatus)}
-                className="text-sm border border-slate-200 rounded-lg px-3 py-2 bg-white font-medium"
-              >
-                {Object.entries(statusConfig).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
-              </select>
+              <div className="flex flex-col items-end gap-1">
+                <select
+                  value={task.status}
+                  onChange={e => changeStatus(e.target.value as TaskStatus)}
+                  className="text-sm border border-slate-200 rounded-lg px-3 py-2 bg-white font-medium"
+                >
+                  {Object.entries(statusConfig).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {k === 'completed' && currentUser?.role !== 'ceo' ? 'Completed (sends for review)' : v.label}
+                    </option>
+                  ))}
+                </select>
+                {currentUser?.role !== 'ceo' && (
+                  <span className="text-xs text-slate-400">A cofounder closes the task.</span>
+                )}
+              </div>
             ) : (
               <span className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 text-emerald-700 rounded-lg text-sm font-medium"><CheckCircle2 size={15} /> Completed</span>
             )}

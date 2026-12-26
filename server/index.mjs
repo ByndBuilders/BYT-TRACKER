@@ -326,6 +326,9 @@ route('PATCH', '/api/tasks/:id', async (req, res, body, user, _token, params) =>
 
   if ('priority' in body && body.priority !== task.priority && user.role !== 'ceo')
     return send(res, 403, { error: 'Only cofounders can set a task priority.' });
+  // Closing a task is a cofounder's call: anyone else's Completed lands In Review.
+  const askedForCompletion = body.status === 'completed' && user.role !== 'ceo';
+  if (askedForCompletion) body.status = 'in_review';
   const restricted = ['deadline', 'assigneeIds', 'department', 'projectId'];
   for (const key of restricted) {
     if (key in body && !manager) return send(res, 403, { error: `Only cofounders or your team lead can change the ${key === 'assigneeIds' ? 'assignment' : key}.` });
@@ -344,6 +347,13 @@ route('PATCH', '/api/tasks/:id', async (req, res, body, user, _token, params) =>
       body.status === 'completed' ? 'Task completed' : 'Task status changed',
       `${user.name} moved "${task.title}" to ${String(body.status).replace(/_/g, ' ')}.`,
       { id: task.id, type: 'task' }));
+  }
+  if (askedForCompletion) {
+    activity(user.id, 'task_update', `${user.name} submitted "${task.title}" for review`, task.id);
+    db.users.filter(u => u.role === 'ceo' && u.active && u.id !== user.id).forEach(cf =>
+      notify(cf.id, 'task_update', 'Task ready to close',
+        `${user.name} marked "${task.title}" complete. It is waiting for a cofounder to close it.`,
+        { id: task.id, type: 'task' }));
   }
   if ('priority' in body && body.priority !== before.priority) {
     activity(user.id, 'deadline', `${user.name} set "${task.title}" priority to ${body.priority}`, task.id);

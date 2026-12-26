@@ -146,6 +146,16 @@ try {
   r = await call(`/api/tasks/${taskId}`, { method: 'PATCH', token: ct, body: { priority: 'urgent' } });
   check('a cofounder can change a task priority', r.status === 200 && r.data.task?.priority === 'urgent', `${r.data.error || ''} pri=${r.data.task?.priority}`);
 
+  // ── only a cofounder closes a task ──
+  r = await call(`/api/tasks/${taskId}`, { method: 'PATCH', token: ut, body: { status: 'completed' } });
+  check('a non-cofounder completing a task sends it to review', r.status === 200 && r.data.task?.status === 'in_review', `${r.data.error || ''} status=${r.data.task?.status}`);
+
+  r = await call('/api/bootstrap', { token: ct });
+  check('cofounders are told a task is ready to close', (r.data.notifications || []).some((n) => n.title === 'Task ready to close'));
+
+  r = await call(`/api/tasks/${taskId}`, { method: 'PATCH', token: ct, body: { status: 'completed' } });
+  check('a cofounder can close the task', r.status === 200 && r.data.task?.status === 'completed', `${r.data.error || ''} status=${r.data.task?.status}`);
+
   // ── shared state: the employee's own session sees the task ──
   r = await call('/api/bootstrap', { token: ut });
   check('second client sees the task the first client created', (r.data.tasks || []).some((t) => t.id === taskId));
