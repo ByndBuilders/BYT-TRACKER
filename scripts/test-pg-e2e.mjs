@@ -260,6 +260,17 @@ try {
   e = await call('/api/auth/login', { method: 'POST', body: { email: 'nodept@example.com', password: 'nodeptpass1' } });
   check('the no-department account can sign in', e.status === 200, e.data.error || '');
 
+  // ── a department that does not exist yet is created from the employee form ──
+  e = await call('/api/users', { method: 'POST', token: ownerToken, body: { name: 'Meera Iyer', email: 'meera@example.com', designation: 'Marketing Lead', department: 'Marketing', role: 'team_lead', password: 'meerapass1' } });
+  const newDeptTeam = (e.data.snapshot?.teams || []).find(t => t.name === 'Marketing');
+  check('naming a new department creates its workspace', e.status === 200 && !!newDeptTeam, e.data.error || '');
+  check('the person joins the new department', !!newDeptTeam && newDeptTeam.memberIds.includes(e.data.user?.id) && e.data.user?.department === 'Marketing', `dept=${e.data.user?.department}`);
+  check('a team lead added into a leadless department becomes its lead', newDeptTeam?.leadId === e.data.user?.id, `lead=${newDeptTeam?.leadId}`);
+
+  e = await call('/api/users', { method: 'POST', token: ownerToken, body: { name: 'Second Marketing', email: 'meera2@example.com', designation: 'Designer', department: 'Marketing', password: 'meerapass2' } });
+  const marketingTeams = (e.data.snapshot?.teams || []).filter(t => t.name === 'Marketing');
+  check('an existing department is reused, not duplicated', e.status === 200 && marketingTeams.length === 1 && marketingTeams[0]?.memberIds?.length === 2, `count=${marketingTeams.length} members=${marketingTeams[0]?.memberIds?.length}`);
+
   e = await call('/api/auth/login', { method: 'POST', body: { email: 'second@example.com', password: 'secondpass123' } });
   const memberToken = e.data.token;
   e = await call('/api/users', { method: 'POST', token: memberToken, body: { ...newAccount, email: 'sneaky@example.com' } });

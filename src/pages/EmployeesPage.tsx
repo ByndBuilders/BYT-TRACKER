@@ -26,6 +26,7 @@ const EmployeeFormModal: React.FC<{
   const [name, setName] = useState(editing?.name || '');
   const [email, setEmail] = useState(editing?.email || '');
   const [department, setDepartment] = useState<string>(editing?.department || '');
+  const [newDepartment, setNewDepartment] = useState('');
   const [designation, setDesignation] = useState(editing?.designation || '');
   const [role, setRole] = useState<UserRole>(editing?.role || 'employee');
   const [managerId, setManagerId] = useState(editing?.managerId || '');
@@ -38,11 +39,19 @@ const EmployeeFormModal: React.FC<{
   if (!currentUser || currentUser.role !== 'ceo') return null;
 
   // Department is optional: with no team workspaces yet there is nothing to pick,
-  // and blocking the form there made adding people impossible.
+  // and blocking the form there made adding people impossible. It can also be a
+  // department that does not exist yet, which creates its workspace.
+  const NEW_DEPT = '__new__';
+  const known = teams.map(t => t.name);
   const departmentOptions = [
     { value: '', label: 'No department yet' },
-    ...teams.map(t => ({ value: t.name, label: t.name })),
+    ...known.map(n => ({ value: n, label: n })),
+    ...(editing?.department && !known.includes(editing.department) && editing.department !== 'Unassigned'
+      ? [{ value: editing.department, label: editing.department }]
+      : []),
+    { value: NEW_DEPT, label: '+ Add a new department' },
   ];
+  const addingDepartment = department === NEW_DEPT;
 
   const generatePassword = () => {
     const alphabet = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -58,14 +67,17 @@ const EmployeeFormModal: React.FC<{
     if (!name.trim()) errs.name = 'Name is required';
     if (!email.trim() || !/^\S+@\S+\.\S+$/.test(email)) errs.email = 'Valid email is required';
     if (!designation.trim()) errs.designation = 'Designation is required';
+    if (addingDepartment && !newDepartment.trim()) errs.department = 'Name the new department';
     if (!editing && password.length < 6) errs.password = 'Use at least 6 characters';
     setErrors(errs);
     setFormError('');
     if (Object.keys(errs).length) return;
 
+    const departmentValue = addingDepartment ? newDepartment.trim() : department;
+
     if (editing) {
       await updateUser(editing.id, {
-        name: name.trim(), email: email.trim().toLowerCase(), department,
+        name: name.trim(), email: email.trim().toLowerCase(), department: departmentValue,
         designation: designation.trim(), role, managerId: managerId || undefined, joinDate,
       });
       toast('Employee updated', `${name.trim()}'s profile was saved.`);
@@ -74,7 +86,7 @@ const EmployeeFormModal: React.FC<{
       try {
         created = await createUser({
           name: name.trim(), email: email.trim(), designation: designation.trim(),
-          department, role, managerId: managerId || undefined, joinDate,
+          department: departmentValue, role, managerId: managerId || undefined, joinDate,
           password,
         });
       } catch (err: any) {
@@ -111,12 +123,26 @@ const EmployeeFormModal: React.FC<{
         <div className="grid grid-cols-2 gap-4">
           <Input label="Designation *" value={designation} onChange={e => setDesignation(e.target.value)} error={errors.designation} placeholder="e.g., Backend Engineer" />
           <div>
-            <Select label="Department" value={department} onChange={e => setDepartment(e.target.value)} options={departmentOptions} />
-            {teams.length === 0 && (
+            <Select label="Department" value={department} onChange={e => { setDepartment(e.target.value); if (errors.department) setErrors(prev => ({ ...prev, department: '' })); }} options={departmentOptions} error={errors.department} />
+            {addingDepartment ? (
+              <input
+                value={newDepartment}
+                onChange={e => { setNewDepartment(e.target.value); if (errors.department) setErrors(prev => ({ ...prev, department: '' })); }}
+                placeholder="New department name, e.g. Marketing"
+                autoFocus
+                className={cn('w-full border rounded-lg px-3 py-2 text-sm mt-2 focus:outline-none focus:ring-2 focus:ring-indigo-500',
+                  errors.department ? 'border-red-300' : 'border-slate-200')}
+              />
+            ) : null}
+            {addingDepartment ? (
               <p className="text-xs text-slate-400 mt-1">
-                No team workspaces yet — leave this blank and assign a department later, or create one under Workspace.
+                A workspace for this department is created with it, so tasks and projects can use it straight away.
               </p>
-            )}
+            ) : teams.length === 0 ? (
+              <p className="text-xs text-slate-400 mt-1">
+                No team workspaces yet — leave this blank, or pick "+ Add a new department" to create one now.
+              </p>
+            ) : null}
           </div>
         </div>
         <div className="grid grid-cols-3 gap-4">
@@ -136,7 +162,10 @@ const EmployeeFormModal: React.FC<{
                 <input
                   type={showPassword ? 'text' : 'password'}
                   value={password}
-                  onChange={e => setPassword(e.target.value)}
+                  onChange={e => {
+                    setPassword(e.target.value);
+                    if (errors.password) setErrors(prev => ({ ...prev, password: '' }));
+                  }}
                   placeholder="At least 6 characters"
                   className={cn('w-full border rounded-lg pl-3 pr-10 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500',
                     errors.password ? 'border-red-300' : 'border-slate-200')}

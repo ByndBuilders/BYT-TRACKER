@@ -136,7 +136,7 @@ const WorkspacePage: React.FC = () => {
                 </div>
                 <p className="text-sm text-slate-500 line-clamp-2 mb-3">{team.description}</p>
                 <div className="flex items-center gap-2 text-xs text-slate-500 mb-3">
-                  <Users size={13} /> {team.memberIds.length} members · Lead: {lead?.name}
+                  <Users size={13} /> {team.memberIds.length} members · Lead: {lead?.name || 'No lead yet'}
                 </div>
                 <div className="flex flex-wrap gap-1.5 mb-4">
                   {teamProjects.length === 0 && <span className="text-xs text-slate-400">No projects assigned.</span>}

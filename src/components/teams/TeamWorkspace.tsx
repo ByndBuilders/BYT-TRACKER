@@ -81,7 +81,7 @@ export const TeamWorkspace: React.FC<{ department: Department; isDashboard?: boo
               </span>
             )}
           </div>
-          <p className="text-sm text-slate-500 mt-1">{team.description} Team lead: {lead?.name}.</p>
+          <p className="text-sm text-slate-500 mt-1">{team.description} Team lead: {lead?.name || 'no lead yet'}.</p>
         </div>
         {(isCEO || isLeadHere) && isDashboard && (
           <button onClick={() => setCreateOpen(true)} className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition-colors shadow-sm">

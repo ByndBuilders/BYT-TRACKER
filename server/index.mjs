@@ -88,6 +88,20 @@ function sanitizeUser(u) {
 }
 const findUser = (id) => db.users.find(u => u.id === id);
 const findTeamByName = (name) => db.teams.find(t => t.name.toLowerCase() === String(name || '').toLowerCase());
+// A department is a team workspace. The employee form can name one that does not
+// exist yet, so make it rather than refusing: it then shows up everywhere teams do.
+function ensureTeam(name, memberIds = [], leadId = '') {
+  const trimmed = String(name || '').trim();
+  if (!trimmed) return null;
+  const existing = findTeamByName(trimmed);
+  if (existing) return existing;
+  const team = {
+    id: uid('t'), name: trimmed, description: 'No description provided.',
+    leadId, memberIds: Array.from(new Set(memberIds.filter(Boolean))), createdAt: today(),
+  };
+  db.teams.push(team);
+  return team;
+}
 const cofounders = () => db.users.filter(u => u.role === 'ceo' && u.active);
 const deptLead = (dept) => db.users.find(u => u.role === 'team_lead' && u.department === dept && u.active);
 
@@ -570,7 +584,7 @@ route('POST', '/api/users', async (req, res, body, user) => {
   const { salt, hash } = hashPassword(String(password));
   // Department is optional: a workspace with no teams yet must still be able to add people.
   const dept = String(department || '').trim() || 'Unassigned';
-  const team = findTeamByName(dept);
+  const team = dept === 'Unassigned' ? null : ensureTeam(dept);
   const newUser = {
     id: uid('u'), name: String(name).trim(), email: String(email).trim().toLowerCase(),
     salt, hash, role: role === 'team_lead' ? 'team_lead' : role === 'ceo' ? 'ceo' : 'employee',
@@ -579,7 +593,12 @@ route('POST', '/api/users', async (req, res, body, user) => {
     managerId: managerId || undefined, joinDate: joinDate || today(), active: true,
   };
   db.users.push(newUser);
-  if (team && !team.memberIds.includes(newUser.id)) team.memberIds.push(newUser.id);
+  if (team) {
+    if (!team.memberIds.includes(newUser.id)) team.memberIds.push(newUser.id);
+    // A team lead added into a department that had no lead takes it.
+    if (!team.leadId && newUser.role === 'team_lead') team.leadId = newUser.id;
+    activity(user.id, 'collaboration', `${user.name} set up the ${team.name} department`, team.id);
+  }
   notify(newUser.id, 'added_to_project', 'Welcome to bynd-tracker',
     `${user.name} created your account. Sign in with your email and the password they gave you.`);
   activity(user.id, 'general', `${user.name} added ${newUser.name} to the organization`, newUser.id);
@@ -601,9 +620,10 @@ route('PATCH', '/api/users/:id', async (req, res, body, user, _token, params) =>
       }
     });
     if ('department' in body) {
-      const team = findTeamByName(body.department);
+      const deptName = String(body.department || '').trim();
+      const team = deptName && deptName !== 'Unassigned' ? ensureTeam(deptName, [target.id]) : findTeamByName(deptName);
       db.teams.forEach(t => {
-        const inTeam = t.name === (team ? team.name : body.department);
+        const inTeam = t.name === (team ? team.name : deptName);
         t.memberIds = inTeam
           ? Array.from(new Set([...t.memberIds, target.id]))
           : t.memberIds.filter(id => id !== target.id);
