@@ -4,7 +4,8 @@ name: Keepalive
 # A ping every 5 minutes keeps it warm for the whole team.
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    # :02, :07, :12 ... :57 — off the hour boundary, where GitHub's scheduler is slowest.
+    - cron: '2-57/5 * * * *'
   workflow_dispatch:
 
 permissions: {}

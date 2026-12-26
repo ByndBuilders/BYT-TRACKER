@@ -787,8 +787,36 @@ try {
   process.exit(1);
 }
 
-server.listen(PORT, () =>
-  console.log(`bynd-tracker realtime server on http://localhost:${PORT} (store: ${store.kind}, seed: ${SEED_DEMO ? 'demo' : 'off'})`));
+// ─── Keepalive ────────────────────────────────────────────────────────────────
+// Render puts a free instance to sleep after about 15 minutes without traffic.
+// A request to our own public URL counts as traffic, so this keeps the service
+// warm while it is running. It cannot wake a sleeping instance; the GitHub
+// Actions workflow in .github/workflows/keepalive.yml is the outside ping for that.
+function startKeepalive() {
+  const base = process.env.RENDER_EXTERNAL_URL || process.env.SELF_PING_URL || '';
+  if (!base || process.env.SELF_PING === 'off') return;
+  const url = `${base.replace(/\/+$/, '')}/health`;
+  const minutes = Math.max(1, Number(process.env.SELF_PING_MINUTES) || 4);
+  let pings = 0;
+  const ping = async () => {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(30000) });
+      pings += 1;
+      if (pings === 1) console.log(`[keepalive] first ping ok (${res.status})`);
+      else if (!res.ok) console.warn(`[keepalive] ${url} answered ${res.status}`);
+    } catch (err) {
+      console.warn(`[keepalive] ping failed: ${err.message}`);
+    }
+  };
+  setTimeout(ping, 20000);
+  setInterval(ping, minutes * 60 * 1000).unref();
+  console.log(`[keepalive] pinging ${url} every ${minutes}m`);
+}
+
+server.listen(PORT, () => {
+  console.log(`bynd-tracker realtime server on http://localhost:${PORT} (store: ${store.kind}, seed: ${SEED_DEMO ? 'demo' : 'off'})`);
+  startKeepalive();
+});
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, async () => {
