@@ -35,8 +35,11 @@ const WorkspacePage: React.FC = () => {
     const errs: Record<string, string> = {};
     if (!name.trim()) errs.name = 'Team name is required';
     if (teams.some(t => t.name.toLowerCase() === name.trim().toLowerCase())) errs.name = 'A team with this name already exists';
-    const lead = users.find(u => u.email.toLowerCase() === leadEmail.trim().toLowerCase());
-    if (!lead) errs.lead = 'Select a valid team lead';
+    // The lead is optional; only check the email when one was typed.
+    const lead = leadEmail.trim()
+      ? users.find(u => u.email.toLowerCase() === leadEmail.trim().toLowerCase())
+      : undefined;
+    if (leadEmail.trim() && !lead) errs.lead = 'No account with that email — leave it blank for no lead yet';
     setErrors(errs);
     if (Object.keys(errs).length) return;
 
@@ -47,7 +50,7 @@ const WorkspacePage: React.FC = () => {
     const created = await createTeam({
       name: name.trim(),
       description: description.trim() || 'No description provided.',
-      leadId: lead!.id,
+      leadId: lead?.id || '',
       memberIds: members,
     });
     if (!created) {
@@ -64,7 +67,7 @@ const WorkspacePage: React.FC = () => {
     const lead = users.find(u => u.id === team.leadId);
     const text = [
       `${team.name} workspace — bynd-tracker`,
-      `Team lead sign-in: ${lead?.email}`,
+      lead ? `Team lead sign-in: ${lead.email}` : 'Team lead: not assigned yet',
       `(Leads sign in with their own account password — accounts are created via sign-up.)`,
     ].join('\n');
     navigator.clipboard?.writeText(text).catch(() => {});
@@ -189,16 +192,21 @@ const WorkspacePage: React.FC = () => {
         <div className="space-y-4">
           <Input label="Team name *" value={name} onChange={e => setName(e.target.value)} error={errors.name} placeholder="e.g., Customer Success" />
           <Textarea label="Team description" rows={2} value={description} onChange={e => setDescription(e.target.value)} placeholder="What does this team do?" />
-          <Select
-            label="Team lead *"
-            value={leadEmail}
-            onChange={e => setLeadEmail(e.target.value)}
-            error={errors.lead}
-            options={[
-              { value: '', label: 'Select a team lead' },
-              ...availableLeads.map(u => ({ value: u.email, label: `${u.name} — ${u.designation}` })),
-            ]}
-          />
+          <div>
+            <Select
+              label="Team lead (optional)"
+              value={leadEmail}
+              onChange={e => { setLeadEmail(e.target.value); if (errors.lead) setErrors(prev => ({ ...prev, lead: '' })); }}
+              error={errors.lead}
+              options={[
+                { value: '', label: 'No lead yet' },
+                ...availableLeads.map(u => ({ value: u.email, label: `${u.name} — ${u.designation}` })),
+              ]}
+            />
+            {!leadEmail.trim() && (
+              <p className="text-xs text-slate-400 mt-1">The workspace is created without a lead. You can set one later under Manage access.</p>
+            )}
+          </div>
           <div>
             <label className="text-sm font-medium text-slate-700">Add team members</label>
             <p className="text-xs text-slate-400 mb-2">Members gain access to this team's private dashboard.</p>
@@ -229,11 +237,16 @@ const WorkspacePage: React.FC = () => {
               <Select
                 value={users.find(u => u.id === manageTeam.leadId)?.email || ''}
                 onChange={e => {
-                  const newLead = users.find(u => u.email === e.target.value);
-                  if (!newLead) return;
-                  updateTeam(manageTeam.id, { leadId: newLead.id });
+                  const email = e.target.value;
+                  const newLead = users.find(u => u.email === email);
+                  if (email && !newLead) return;
+                  // An empty value clears the lead, which a workspace can go without.
+                  updateTeam(manageTeam.id, { leadId: newLead ? newLead.id : '' });
                 }}
-                options={users.filter(u => u.role !== 'ceo' && u.active).map(u => ({ value: u.email, label: `${u.name} — ${u.designation}` }))}
+                options={[
+                  { value: '', label: 'No lead yet' },
+                  ...users.filter(u => u.role !== 'ceo' && u.active).map(u => ({ value: u.email, label: `${u.name} — ${u.designation}` })),
+                ]}
               />
             </div>
 

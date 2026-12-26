@@ -238,6 +238,17 @@ try {
   e = await call('/api/teams', { method: 'POST', token: ownerToken, body: { name: 'Design', description: 'Design team', leadId: secondId, memberIds: [secondId] } });
   check('owner can set up the workspace on a fresh database', e.status === 200 && e.data.team?.name === 'Design', e.data.error || '');
 
+  e = await call('/api/teams', { method: 'POST', token: ownerToken, body: { name: 'Customer Success', description: 'No lead yet', memberIds: [secondId] } });
+  check('a team can be created with no lead', e.status === 200 && e.data.team?.name === 'Customer Success' && !e.data.team?.leadId, `${e.data.error || ''} lead=${e.data.team?.leadId}`);
+  check('the members still join a leadless team', Array.isArray(e.data.team?.memberIds) && e.data.team.memberIds.includes(secondId), `members=${JSON.stringify(e.data.team?.memberIds)}`);
+  const csTeamId = e.data.team?.id;
+
+  e = await call(`/api/teams/${csTeamId}`, { method: 'PATCH', token: ownerToken, body: { leadId: secondId } });
+  check('a lead can be set on a leadless team later', e.status === 200 && e.data.team?.leadId === secondId, e.data.error || '');
+
+  e = await call(`/api/teams/${csTeamId}`, { method: 'PATCH', token: ownerToken, body: { leadId: '' } });
+  check('the lead can be cleared again', e.status === 200 && !e.data.team?.leadId, `${e.data.error || ''} lead=${e.data.team?.leadId}`);
+
   // ── owner creates an account with a password they choose ──
   const newAccount = { name: 'Riya Kapoor', email: 'riya@example.com', designation: 'Cofounder', department: 'Operations', role: 'ceo', password: 'cofounderpass1' };
   e = await call('/api/users', { method: 'POST', token: ownerToken, body: newAccount });

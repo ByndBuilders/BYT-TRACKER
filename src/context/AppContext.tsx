@@ -25,7 +25,7 @@ export interface ReportInput {
 }
 
 export interface TeamInput {
-  name: string; description?: string; leadId: string; memberIds?: string[];
+  name: string; description?: string; leadId?: string; memberIds?: string[];
 }
 
 export interface UserInput {

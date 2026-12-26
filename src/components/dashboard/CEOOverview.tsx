@@ -169,7 +169,8 @@ export const CEOOverview: React.FC = () => {
     });
   }, [chartRange, chartDept, scopedTasks, scopedReports, users]);
 
-  const userName = (id: string) => users.find(u => u.id === id)?.name || 'Unknown';
+  // An empty id is a workspace with nobody leading it yet, not a missing person.
+  const userName = (id: string) => users.find(u => u.id === id)?.name || (id ? 'Unknown' : 'No lead yet');
   const userAvatar = (id: string) => users.find(u => u.id === id)?.avatar || '?';
 
   const quickActions = [

@@ -495,17 +495,21 @@ route('POST', '/api/teams', async (req, res, body, user) => {
   if (!user) return send(res, 401, { error: 'Not signed in.' });
   if (user.role !== 'ceo') return send(res, 403, { error: 'Only cofounders can create team workspaces.' });
   const { name, description, leadId, memberIds } = body;
-  if (!name || !leadId) return send(res, 400, { error: 'Team name and team lead are required.' });
+  if (!name) return send(res, 400, { error: 'Team name is required.' });
   if (findTeamByName(name)) return send(res, 409, { error: 'A team workspace with this name already exists.' });
-  const lead = findUser(leadId);
-  if (!lead) return send(res, 400, { error: 'Selected team lead was not found.' });
-  const members = Array.from(new Set([leadId, ...(Array.isArray(memberIds) ? memberIds : [])]));
-  const team = { id: uid('t'), name: String(name).trim(), description: String(description || 'No description provided.'), leadId, memberIds: members, createdAt: today() };
+  // The lead is optional: a workspace can start with nobody leading it.
+  let lead = null;
+  if (leadId) {
+    lead = findUser(leadId);
+    if (!lead) return send(res, 400, { error: 'Selected team lead was not found.' });
+  }
+  const members = Array.from(new Set([...(lead ? [lead.id] : []), ...(Array.isArray(memberIds) ? memberIds : [])]));
+  const team = { id: uid('t'), name: String(name).trim(), description: String(description || 'No description provided.'), leadId: lead ? lead.id : '', memberIds: members, createdAt: today() };
   db.teams.push(team);
-  lead.role = 'team_lead';
+  if (lead) lead.role = 'team_lead';
   members.forEach(id => {
     const u = findUser(id);
-    if (u) { u.department = team.name; if (u.role === 'team_lead' && id !== leadId) u.role = 'employee'; }
+    if (u) { u.department = team.name; if (lead && u.role === 'team_lead' && id !== lead.id) u.role = 'employee'; }
     if (id !== user.id) notify(id, 'added_to_project', 'New team workspace',
       `You now have access to the ${team.name} workspace.`, { id: team.id, type: 'project' });
   });
@@ -532,6 +536,12 @@ route('PATCH', '/api/teams/:id', async (req, res, body, user, _token, params) =>
     db.users.forEach(u => { if (u.department === old) u.department = team.name; });
   }
   if ('description' in body) team.description = body.description;
+  if ('leadId' in body && !body.leadId) {
+    // Clearing the lead leaves the workspace without one; membership is untouched.
+    const oldLead = findUser(team.leadId);
+    if (oldLead && oldLead.role === 'team_lead' && !db.teams.some(t => t.leadId === oldLead.id && t.id !== team.id)) oldLead.role = 'employee';
+    team.leadId = '';
+  }
   if ('leadId' in body && body.leadId) {
     const oldLead = findUser(team.leadId);
     if (oldLead && oldLead.role === 'team_lead' && !db.teams.some(t => t.leadId === oldLead.id && t.id !== team.id)) oldLead.role = 'employee';
