@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Plus, ListTodo, ArrowUpDown, Search } from 'lucide-react';
+import { ListTodo, ArrowUpDown, Search } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useApp } from '../context/AppContext';
 import { visibleTasks } from '../utils/permissions';
@@ -8,7 +8,6 @@ import { Card } from '../components/ui/Card';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Avatar } from '../components/ui/Avatar';
 import { PriorityBadge, StatusBadge, OverdueBadge } from '../components/tasks/TaskBits';
-import TaskCreateModal from '../components/tasks/TaskCreateModal';
 import { cn, formatDate, daysUntil } from '../utils/helpers';
 import type { TaskPriority, TaskStatus } from '../types';
 
@@ -22,7 +21,6 @@ const TasksPage: React.FC = () => {
   const { tasks, users, teams } = useApp();
   const navigate = useNavigate();
 
-  const [createOpen, setCreateOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<'all' | TaskStatus>('all');
@@ -73,11 +71,6 @@ const TasksPage: React.FC = () => {
               : `Tasks belonging to the ${currentUser.department} team.`}
           </p>
         </div>
-        {(currentUser.role === 'ceo' || currentUser.role === 'team_lead') && (
-          <button onClick={() => setCreateOpen(true)} className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition-colors shadow-sm">
-            <Plus size={15} /> Create Task
-          </button>
-        )}
       </div>
 
       {/* Filters */}
@@ -174,8 +167,6 @@ const TasksPage: React.FC = () => {
           </div>
         )}
       </Card>
-
-      <TaskCreateModal open={createOpen} onClose={() => setCreateOpen(false)} />
     </div>
   );
 };

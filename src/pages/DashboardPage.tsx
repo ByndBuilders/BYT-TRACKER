@@ -9,7 +9,7 @@ const DashboardPage: React.FC = () => {
   if (!currentUser) return null;
 
   if (currentUser.role === 'ceo') return <CEOOverview />;
-  if (currentUser.role === 'team_lead') return <TeamWorkspace department={currentUser.department} />;
+  if (currentUser.role === 'team_lead') return <TeamWorkspace department={currentUser.department} isDashboard />;
   return <EmployeeDashboard />;
 };
 

@@ -3,7 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import {
   Users, FolderKanban, CheckSquare, CheckCircle2, AlertTriangle,
   FileClock, Plus, Activity, CalendarClock, BarChart3, LayoutGrid,
-  ListFilter, ArrowRight, Zap, Briefcase, UserPlus, ClipboardCheck
+  ListFilter, ArrowRight, Zap, Briefcase, UserPlus, ClipboardCheck, UserCircle
 } from 'lucide-react';
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar
@@ -15,7 +15,7 @@ import { Card, CardHeader } from '../ui/Card';
 import { Avatar } from '../ui/Avatar';
 import { EmptyState } from '../ui/EmptyState';
 import { Tabs } from '../ui/Tabs';
-import { PriorityBadge, StatusBadge, OverdueBadge } from '../tasks/TaskBits';
+import { PriorityBadge, StatusBadge, OverdueBadge, ReviewStatusBadge } from '../tasks/TaskBits';
 import { cn, timeAgo, formatDate, daysUntil } from '../../utils/helpers';
 import TaskCreateModal from '../tasks/TaskCreateModal';
 
@@ -30,19 +30,50 @@ export const CEOOverview: React.FC = () => {
   const [chartRange, setChartRange] = useState<'week' | 'month'>('week');
   const [chartDept, setChartDept] = useState('all');
   const [createOpen, setCreateOpen] = useState(false);
+  const [personId, setPersonId] = useState('all');
 
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 
+  // ── Per-person focus ─────────────────────────────────────────────────────
+  const person = personId === 'all' ? null : users.find(u => u.id === personId) || null;
+  const scopedTasks = useMemo(
+    () => (person ? tasks.filter(t => t.assigneeIds.includes(person.id)) : tasks),
+    [tasks, person]
+  );
+  const scopedReports = useMemo(
+    () => (person ? reports.filter(r => r.employeeId === person.id) : reports),
+    [reports, person]
+  );
+  const scopedFeed = useMemo(
+    () => (person ? activityFeed.filter(a => a.actorId === person.id) : activityFeed),
+    [activityFeed, person]
+  );
+  const peopleByDept = useMemo(() => {
+    const active = users.filter(u => u.active).sort((a, b) => a.name.localeCompare(b.name));
+    const depts = Array.from(new Set(active.map(u => u.department)));
+    return depts.map(dept => ({ dept, people: active.filter(u => u.department === dept) }));
+  }, [users]);
+
   // ── Metrics ──────────────────────────────────────────────────────────────
   const activeEmployees = users.filter(u => u.active && u.role !== 'ceo');
-  const inProgress = tasks.filter(t => t.status === 'in_progress');
-  const completedThisWeek = tasks.filter(t =>
+  const inProgress = scopedTasks.filter(t => t.status === 'in_progress');
+  const completedThisWeek = scopedTasks.filter(t =>
     t.status === 'completed' &&
     Date.now() - new Date(t.updatedAt).getTime() < 7 * 86400000
   );
-  const overdueTasks = tasks.filter(t => t.status !== 'completed' && daysUntil(t.deadline) < 0);
-  const pendingReviews = reports.filter(r => !r.isDraft && r.status === 'pending');
+  const overdueTasks = scopedTasks.filter(t => t.status !== 'completed' && daysUntil(t.deadline) < 0);
+  const pendingReviews = scopedReports.filter(r => !r.isDraft && r.status === 'pending');
+  const hoursThisWeek = Math.round(scopedReports
+    .filter(r => !r.isDraft && Date.now() - new Date(r.submittedAt).getTime() < 7 * 86400000)
+    .reduce((sum, r) => sum + (r.hoursSpent || 0), 0) * 10) / 10;
+  const lastReport = [...scopedReports]
+    .filter(r => !r.isDraft)
+    .sort((a, b) => +new Date(b.submittedAt) - +new Date(a.submittedAt))[0];
+  const personLead = person ? users.find(u => u.id === teams.find(t => t.name === person.department)?.leadId) : undefined;
+  const personOpenTasks = person
+    ? scopedTasks.filter(t => t.status !== 'completed').sort((a, b) => +new Date(a.deadline) - +new Date(b.deadline)).slice(0, 6)
+    : [];
 
   // ── Team stats grid ─────────────────────────────────────────────────────
   const teamStats = useMemo(() => teams.map(team => {
@@ -70,7 +101,7 @@ export const CEOOverview: React.FC = () => {
     deadlines: ['deadline'],
     collaboration: ['collaboration'],
   };
-  const filteredFeed = activityFeed
+  const filteredFeed = scopedFeed
     .filter(a => feedFilterMap[activityFilter].includes(a.type))
     .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))
     .slice(0, 12);
@@ -86,7 +117,7 @@ export const CEOOverview: React.FC = () => {
   };
 
   // ── Deadlines ────────────────────────────────────────────────────────────
-  const upcoming = tasks
+  const upcoming = scopedTasks
     .filter(t => t.status !== 'completed')
     .sort((a, b) => +new Date(a.deadline) - +new Date(b.deadline));
   const dueToday = upcoming.filter(t => daysUntil(t.deadline) === 0);
@@ -117,12 +148,12 @@ export const CEOOverview: React.FC = () => {
       day.setDate(day.getDate() - (buckets - 1 - i));
       const dayStart = new Date(day); dayStart.setHours(0, 0, 0, 0);
       const dayEnd = new Date(day); dayEnd.setHours(23, 59, 59, 999);
-      let dayTasks = tasks.filter(t => {
+      let dayTasks = scopedTasks.filter(t => {
         const updated = new Date(t.updatedAt);
         return t.status === 'completed' && updated >= dayStart && updated <= dayEnd;
       });
       if (chartDept !== 'all') dayTasks = dayTasks.filter(t => t.department === chartDept);
-      let dayReports = reports.filter(r => {
+      let dayReports = scopedReports.filter(r => {
         const sub = new Date(r.submittedAt);
         return !r.isDraft && sub >= dayStart && sub <= dayEnd;
       });
@@ -136,7 +167,7 @@ export const CEOOverview: React.FC = () => {
         reports: dayReports.length,
       };
     });
-  }, [chartRange, chartDept, tasks, reports, users]);
+  }, [chartRange, chartDept, scopedTasks, scopedReports, users]);
 
   const userName = (id: string) => users.find(u => u.id === id)?.name || 'Unknown';
   const userAvatar = (id: string) => users.find(u => u.id === id)?.avatar || '?';
@@ -158,7 +189,23 @@ export const CEOOverview: React.FC = () => {
           <h1 className="text-2xl font-bold text-slate-900">{greeting}, {currentUser?.name.split(' ')[0]}</h1>
           <p className="text-sm text-slate-500 mt-1">Here's what's happening across your organization today.</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-lg px-3 py-2 shadow-sm">
+            <UserCircle size={15} className="text-slate-400" />
+            <select
+              value={personId}
+              onChange={e => setPersonId(e.target.value)}
+              className="text-sm bg-transparent outline-none text-slate-700 max-w-48"
+              aria-label="Filter dashboard by person"
+            >
+              <option value="all">Everyone</option>
+              {peopleByDept.map(({ dept, people }) => (
+                <optgroup key={dept} label={dept}>
+                  {people.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+                </optgroup>
+              ))}
+            </select>
+          </div>
           <button onClick={() => setCreateOpen(true)} className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition-colors shadow-sm">
             <Zap size={15} /> Quick Add
           </button>
@@ -167,16 +214,105 @@ export const CEOOverview: React.FC = () => {
 
       {/* Metric cards */}
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
-        <StatsCard title="Total Employees" value={activeEmployees.length} icon={<Users size={18} className="text-indigo-600" />} iconBg="bg-indigo-50" change={{ value: 8, label: 'vs last quarter' }} />
-        <StatsCard title="Active Teams" value={teams.length} icon={<FolderKanban size={18} className="text-violet-600" />} iconBg="bg-violet-50" />
-        <StatsCard title="Tasks In Progress" value={inProgress.length} icon={<Activity size={18} className="text-sky-600" />} iconBg="bg-sky-50" change={{ value: 12, label: 'vs last week' }} />
-        <StatsCard title="Completed This Week" value={completedThisWeek.length} icon={<CheckCircle2 size={18} className="text-emerald-600" />} iconBg="bg-emerald-50" change={{ value: 20, label: 'vs last week' }} />
-        <StatsCard title="Overdue Tasks" value={overdueTasks.length} icon={<AlertTriangle size={18} className="text-red-600" />} iconBg="bg-red-50" change={{ value: -5, label: 'vs last week' }} />
-        <StatsCard title="Pending Reviews" value={pendingReviews.length} icon={<FileClock size={18} className="text-amber-600" />} iconBg="bg-amber-50" />
+        {person ? (
+          <>
+            <StatsCard title="Assigned Tasks" value={scopedTasks.length} icon={<ListFilter size={18} className="text-indigo-600" />} iconBg="bg-indigo-50" />
+            <StatsCard title="Hours This Week" value={`${hoursThisWeek}h`} icon={<FileClock size={18} className="text-sky-600" />} iconBg="bg-sky-50" />
+            <StatsCard title="Tasks In Progress" value={inProgress.length} icon={<Activity size={18} className="text-violet-600" />} iconBg="bg-violet-50" />
+            <StatsCard title="Completed This Week" value={completedThisWeek.length} icon={<CheckCircle2 size={18} className="text-emerald-600" />} iconBg="bg-emerald-50" />
+            <StatsCard title="Overdue Tasks" value={overdueTasks.length} icon={<AlertTriangle size={18} className="text-red-600" />} iconBg="bg-red-50" />
+            <StatsCard title="Reports Pending Review" value={pendingReviews.length} icon={<ClipboardCheck size={18} className="text-amber-600" />} iconBg="bg-amber-50" />
+          </>
+        ) : (
+          <>
+            <StatsCard title="Total Employees" value={activeEmployees.length} icon={<Users size={18} className="text-indigo-600" />} iconBg="bg-indigo-50" change={{ value: 8, label: 'vs last quarter' }} />
+            <StatsCard title="Active Teams" value={teams.length} icon={<FolderKanban size={18} className="text-violet-600" />} iconBg="bg-violet-50" />
+            <StatsCard title="Tasks In Progress" value={inProgress.length} icon={<Activity size={18} className="text-sky-600" />} iconBg="bg-sky-50" change={{ value: 12, label: 'vs last week' }} />
+            <StatsCard title="Completed This Week" value={completedThisWeek.length} icon={<CheckCircle2 size={18} className="text-emerald-600" />} iconBg="bg-emerald-50" change={{ value: 20, label: 'vs last week' }} />
+            <StatsCard title="Overdue Tasks" value={overdueTasks.length} icon={<AlertTriangle size={18} className="text-red-600" />} iconBg="bg-red-50" change={{ value: -5, label: 'vs last week' }} />
+            <StatsCard title="Pending Reviews" value={pendingReviews.length} icon={<FileClock size={18} className="text-amber-600" />} iconBg="bg-amber-50" />
+          </>
+        )}
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-        {/* Team performance */}
+        {/* Person focus (when a single person is selected) or team performance */}
+        {person && (
+          <Card className="xl:col-span-2">
+            <CardHeader className="flex items-center justify-between">
+              <h2 className="font-semibold text-slate-900 flex items-center gap-2"><UserCircle size={16} /> {person.name}</h2>
+              <Link to={`/employees/${person.id}`} className="text-xs text-indigo-600 font-medium hover:text-indigo-800 flex items-center gap-1">
+                Open profile <ArrowRight size={12} />
+              </Link>
+            </CardHeader>
+            <div className="p-5">
+              <div className="flex flex-wrap items-center gap-4">
+                <Avatar initials={person.avatar} size="lg" name={person.name} />
+                <div className="min-w-0">
+                  <p className="text-base font-semibold text-slate-900">{person.name}</p>
+                  <p className="text-sm text-slate-500">{person.designation} · {person.department}</p>
+                  {personLead && <p className="text-xs text-slate-400 mt-0.5">Reports to {personLead.name}</p>}
+                </div>
+                <div className="ml-auto grid grid-cols-3 gap-5 text-center">
+                  <div>
+                    <p className="text-lg font-bold text-slate-800">{scopedTasks.filter(t => t.status !== 'completed').length}</p>
+                    <p className="text-[10px] text-slate-400 uppercase tracking-wide">Open</p>
+                  </div>
+                  <div>
+                    <p className="text-lg font-bold text-emerald-600">{scopedTasks.filter(t => t.status === 'completed').length}</p>
+                    <p className="text-[10px] text-slate-400 uppercase tracking-wide">Done</p>
+                  </div>
+                  <div>
+                    <p className="text-lg font-bold text-indigo-600">{hoursThisWeek}h</p>
+                    <p className="text-[10px] text-slate-400 uppercase tracking-wide">This week</p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-5">
+                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-2">Their open tasks</p>
+                {personOpenTasks.length === 0 ? (
+                  <p className="text-sm text-slate-400">No open tasks assigned.</p>
+                ) : (
+                  <div className="divide-y divide-slate-50 border border-slate-100 rounded-xl overflow-hidden">
+                    {personOpenTasks.map(t => (
+                      <div key={t.id} onClick={() => navigate(`/tasks/${t.id}`)} className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-slate-50 cursor-pointer transition-colors">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-slate-800 truncate">{t.title}</p>
+                          <p className="text-xs text-slate-400">
+                            {t.department}{t.projectId ? ` · ${projects.find(p => p.id === t.projectId)?.title || 'Project'}` : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 flex-shrink-0">
+                          <PriorityBadge priority={t.priority} />
+                          <span className={cn('text-xs', daysUntil(t.deadline) < 0 ? 'text-red-600 font-medium' : 'text-slate-500')}>{formatDate(t.deadline)}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-5">
+                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-2">Latest daily update</p>
+                {lastReport ? (
+                  <div className="border border-slate-100 rounded-xl px-4 py-3">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-medium text-slate-800">{formatDate(lastReport.date)}</span>
+                      <ReviewStatusBadge status={lastReport.status} />
+                      <span className="text-xs text-slate-400 ml-auto">{lastReport.hoursSpent}h logged</span>
+                    </div>
+                    <p className="text-sm text-slate-600 mt-1 line-clamp-2">{lastReport.accomplishments}</p>
+                  </div>
+                ) : (
+                  <p className="text-sm text-slate-400">No daily updates submitted yet.</p>
+                )}
+              </div>
+            </div>
+          </Card>
+        )}
+
+        {!person && (
         <Card className="xl:col-span-2">
           <CardHeader className="flex items-center justify-between">
             <h2 className="font-semibold text-slate-900 flex items-center gap-2"><LayoutGrid size={16} /> Team Performance</h2>
@@ -222,6 +358,7 @@ export const CEOOverview: React.FC = () => {
             ))}
           </div>
         </Card>
+        )}
 
         {/* Activity feed */}
         <Card>

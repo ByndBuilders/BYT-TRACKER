@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { Navigate } from 'react-router-dom';
 import { Send, FileText, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useApp } from '../context/AppContext';
@@ -19,17 +20,19 @@ const ReportsPage: React.FC = () => {
   const [detail, setDetail] = useState<DailyReport | null>(null);
 
   const visible = useMemo(
-    () => visibleReports(currentUser!, reports, users)
+    () => (currentUser ? visibleReports(currentUser, reports, users) : [])
       .filter(r => !r.isDraft)
       .sort((a, b) => +new Date(b.submittedAt) - +new Date(a.submittedAt)),
     [reports, users, currentUser]
   );
 
-  const isEmployee = currentUser?.role === 'employee';
   const todayStr = new Date().toISOString().split('T')[0];
   const submittedToday = visible.some(r => r.date === todayStr && r.employeeId === currentUser?.id);
 
   if (!currentUser) return null;
+
+  // Employees get one screen for their own updates: /submissions (see SubmissionsPage).
+  if (currentUser.role === 'employee') return <Navigate to="/submissions" replace />;
 
   return (
     <div className="space-y-6">
@@ -37,18 +40,13 @@ const ReportsPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Daily Updates</h1>
           <p className="text-sm text-slate-500 mt-1">
-            {isEmployee
-              ? 'Submit your daily work report and track your submissions.'
-              : currentUser.role === 'ceo'
-                ? 'All daily work reports across the organization.'
-                : `Daily work reports from the ${currentUser.department} team.`}
+            {currentUser.role === 'ceo'
+              ? 'Every daily update across the organization.'
+              : `Daily updates from the ${currentUser.department} team.`}
+            {' '}This is the team feed — approve or request changes from Work Reviews.
           </p>
         </div>
-        {!isEmployee ? (
-          <button onClick={() => setSubmitOpen(true)} className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition-colors shadow-sm">
-            <Send size={15} /> Submit Today's Work
-          </button>
-        ) : !submittedToday ? (
+        {!submittedToday ? (
           <button onClick={() => setSubmitOpen(true)} className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition-colors shadow-sm">
             <Send size={15} /> Submit Today's Work
           </button>

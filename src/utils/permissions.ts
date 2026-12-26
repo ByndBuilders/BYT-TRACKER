@@ -40,6 +40,32 @@ function projectMemberCheck(projectId: string, user: User): boolean {
   return p.memberIds.includes(user.id) || p.departmentIds.includes(user.department);
 }
 
+/** Which tasks can the user link to a daily work report?
+ *  - tasks assigned to them
+ *  - tasks created inside a project they are part of (project member, or their department
+ *    participates in the project) — so a lead or cofounder can report on project work they
+ *    coordinate without being the assignee
+ *  - cofounders: any task inside a project
+ */
+export function reportableTasks(user: User, tasks: Task[], projects: Project[]): Task[] {
+  const byId = new Map(projects.map(p => [p.id, p]));
+  const allowed = tasks.filter(t => {
+    if (t.assigneeIds.includes(user.id)) return true;
+    if (!t.projectId) return false;
+    const project = byId.get(t.projectId);
+    if (!project) return false;
+    if (user.role === 'ceo') return true;
+    return project.memberIds.includes(user.id) || project.departmentIds.includes(user.department);
+  });
+  // assigned work first, then nearest deadline
+  return allowed.sort((a, b) => {
+    const aMine = a.assigneeIds.includes(user.id) ? 0 : 1;
+    const bMine = b.assigneeIds.includes(user.id) ? 0 : 1;
+    if (aMine !== bMine) return aMine - bMine;
+    return +new Date(a.deadline) - +new Date(b.deadline);
+  });
+}
+
 /** Which projects can the user see? */
 export function visibleProjects(user: User, projects: Project[]): Project[] {
   if (user.role === 'ceo') return projects;

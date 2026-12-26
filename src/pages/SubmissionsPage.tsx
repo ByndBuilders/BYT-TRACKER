@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Send, FileText, MessageSquare } from 'lucide-react';
+import { Send, FileText, MessageSquare, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useApp } from '../context/AppContext';
 import { Card, CardHeader } from '../components/ui/Card';
@@ -27,17 +27,27 @@ const SubmissionsPage: React.FC = () => {
   const submitted = mine.filter(r => !r.isDraft);
   const approvedCount = submitted.filter(r => r.status === 'approved').length;
   const changesCount = submitted.filter(r => r.status === 'changes_requested').length;
+  const todayStr = new Date().toISOString().split('T')[0];
+  const submittedToday = submitted.some(r => r.date === todayStr);
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">My Submissions</h1>
-          <p className="text-sm text-slate-500 mt-1">Your daily report history, drafts, and manager feedback.</p>
+          <h1 className="text-2xl font-bold text-slate-900">My Daily Updates</h1>
+          <p className="text-sm text-slate-500 mt-1">
+            Everything you have submitted: send today's update, resume drafts, and read your manager's feedback.
+          </p>
         </div>
-        <button onClick={() => setSubmitOpen(true)} className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition-colors shadow-sm">
-          <Send size={15} /> New Submission
-        </button>
+        {submittedToday ? (
+          <span className="flex items-center gap-2 px-4 py-2 bg-emerald-50 text-emerald-700 rounded-lg text-sm font-medium">
+            <CheckCircle2 size={15} /> Today's update submitted
+          </span>
+        ) : (
+          <button onClick={() => setSubmitOpen(true)} className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition-colors shadow-sm">
+            <Send size={15} /> Submit Today's Update
+          </button>
+        )}
       </div>
 
       {/* Summary */}

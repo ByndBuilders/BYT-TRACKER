@@ -8,6 +8,7 @@ import { Button } from '../ui/Button';
 import { Textarea, Input } from '../ui/Input';
 import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/AppContext';
+import { reportableTasks } from '../../utils/permissions';
 import { useToast } from '../ui/Toast';
 import { cn, generateId } from '../../utils/helpers';
 import type { Evidence, DailyReport } from '../../types';
@@ -22,7 +23,7 @@ const linkKinds = [
 
 export const DailyReportModal: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
   const { currentUser } = useAuth();
-  const { tasks, submitReport } = useApp();
+  const { tasks, projects, submitReport } = useApp();
   const { toast } = useToast();
 
   const [workedOn, setWorkedOn] = useState('');
@@ -59,7 +60,10 @@ export const DailyReportModal: React.FC<{ open: boolean; onClose: () => void }> 
 
   if (!currentUser) return null;
 
-  const myTasks = tasks.filter(t => t.assigneeIds.includes(currentUser.id));
+  const reportable = reportableTasks(currentUser, tasks, projects);
+  const myTasks = reportable.filter(t => t.assigneeIds.includes(currentUser.id));
+  const projectTasks = reportable.filter(t => !t.assigneeIds.includes(currentUser.id));
+  const projectName = (projectId?: string) => (projectId ? projects.find(p => p.id === projectId)?.title : undefined);
   const todayStr = new Date().toISOString().split('T')[0];
 
   const validate = (): boolean => {
@@ -96,7 +100,7 @@ export const DailyReportModal: React.FC<{ open: boolean; onClose: () => void }> 
       toast('Report not saved', 'The server rejected the submission. Double-check the required fields.', 'notification');
       return;
     }
-    setSuccess(asDraft ? 'Draft saved. You can resume it from My Submissions.' : 'Daily report submitted successfully!');
+    setSuccess(asDraft ? 'Draft saved. You can resume it from Daily Updates.' : 'Daily report submitted successfully!');
     setTimeout(() => onClose(), 1200);
   };
 
@@ -180,25 +184,58 @@ export const DailyReportModal: React.FC<{ open: boolean; onClose: () => void }> 
         {/* Task selector */}
         <div>
           <label className="text-sm font-medium text-slate-700">2. Which tasks did you work on?</label>
-          <p className="text-xs text-slate-400 mb-2">Select from your assigned tasks.</p>
-          <div className="border border-slate-200 rounded-lg p-2 flex flex-wrap gap-2">
-            {myTasks.length === 0 && <p className="text-sm text-slate-400 px-2 py-1">No tasks are currently assigned to you.</p>}
-            {myTasks.map(t => {
-              const selected = taskIds.includes(t.id);
-              return (
-                <button
-                  type="button"
-                  key={t.id}
-                  onClick={() => setTaskIds(prev => selected ? prev.filter(id => id !== t.id) : [...prev, t.id])}
-                  className={cn(
-                    'px-3 py-1.5 rounded-full text-xs font-medium border transition-all',
-                    selected ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200 hover:border-indigo-300'
-                  )}
-                >
-                  {t.title.length > 40 ? t.title.slice(0, 40) + '…' : t.title}
-                </button>
-              );
-            })}
+          <p className="text-xs text-slate-400 mb-2">Your assigned tasks, plus tasks in projects you are part of.</p>
+          <div className="border border-slate-200 rounded-lg p-2">
+            {reportable.length === 0 && <p className="text-sm text-slate-400 px-2 py-1">No tasks to link yet — assigned tasks and tasks in your projects show up here.</p>}
+            {myTasks.length > 0 && (
+              <>
+                <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide px-1 py-1">Assigned to you</p>
+                <div className="flex flex-wrap gap-2">
+                  {myTasks.map(t => {
+                    const selected = taskIds.includes(t.id);
+                    return (
+                      <button
+                        type="button"
+                        key={t.id}
+                        onClick={() => setTaskIds(prev => selected ? prev.filter(id => id !== t.id) : [...prev, t.id])}
+                        className={cn(
+                          'px-3 py-1.5 rounded-full text-xs font-medium border transition-all',
+                          selected ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200 hover:border-indigo-300'
+                        )}
+                      >
+                        {t.title.length > 40 ? t.title.slice(0, 40) + '…' : t.title}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+            {projectTasks.length > 0 && (
+              <>
+                <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide px-1 py-1 mt-2">In your projects</p>
+                <div className="flex flex-wrap gap-2">
+                  {projectTasks.map(t => {
+                    const selected = taskIds.includes(t.id);
+                    const proj = projectName(t.projectId);
+                    return (
+                      <button
+                        type="button"
+                        key={t.id}
+                        title={`${t.title}${proj ? ` — ${proj}` : ''}`}
+                        onClick={() => setTaskIds(prev => selected ? prev.filter(id => id !== t.id) : [...prev, t.id])}
+                        className={cn(
+                          'px-3 py-1.5 rounded-full text-xs font-medium border transition-all text-left',
+                          selected ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200 hover:border-indigo-300'
+                        )}
+                      >
+                        {proj && <span className={cn('mr-1', selected ? 'text-indigo-100' : 'text-slate-400')}>{proj} ·</span>}
+                        {t.title.length > 34 ? t.title.slice(0, 34) + '…' : t.title}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
           </div>
         </div>
 

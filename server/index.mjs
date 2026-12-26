@@ -1,19 +1,16 @@
-// bynd-tracker realtime backend — Node built-ins only (http, fs, crypto).
-// Responsibilities: auth (signup/login), data persistence (JSON file),
-// mutations with permission checks, notification fan-out, SSE realtime push.
+// bynd-tracker realtime backend — Node + Postgres.
+// Responsibilities: auth (signup/login), data persistence, mutations with
+// permission checks, notification fan-out, SSE realtime push.
 import http from 'node:http';
-import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { openStore } from './store.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT ? Number(process.env.PORT) : 8787;
-// On Render, use the mounted persistent disk at /data so data survives deploys.
-const DB_FILE = process.env.DB_PATH || path.join(
-  process.env.RENDER ? '/data' : __dirname,
-  'db.json'
-);
+// Local dev without DATABASE_URL falls back to a JSON file next to this one.
+const DB_FILE = process.env.DB_PATH || path.join(__dirname, 'db.json');
 
 // ─── Seeded cofounders (shared prototype password: demo123) ──────────────────
 const COFOUNDERS = [
@@ -42,7 +39,9 @@ let db = {
   reports: [], notifications: [], activityFeed: [],
 };
 
-function seedIfEmpty() {
+const store = await openStore({ jsonPath: DB_FILE });
+
+async function seedIfEmpty() {
   if (db.users.length) return;
   for (const cof of COFOUNDERS) {
     const { salt, hash } = hashPassword('demo123');
@@ -53,21 +52,28 @@ function seedIfEmpty() {
       joinDate: today(), active: true,
     });
   }
-  persist();
+  await persist();
 }
 
-function load() {
-  try {
-    if (fs.existsSync(DB_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) };
-  } catch (err) { console.error('[store] load failed, starting fresh:', err.message); }
-  seedIfEmpty();
+async function load() {
+  await store.init();
+  const loaded = await store.load();
+  db = { ...db, ...loaded };
+  await seedIfEmpty();
 }
-let persistTimer = null;
+
+// Every mutation awaits this: the write is committed before the response goes out.
 function persist() {
-  clearTimeout(persistTimer);
-  persistTimer = setTimeout(() => {
-    try { fs.writeFileSync(DB_FILE, JSON.stringify(db)); } catch (err) { console.error('[store] persist failed:', err.message); }
-  }, 150);
+  return store.persist(db);
+}
+
+// Cheap cached DB reachability for /health (never blocks a probe for long).
+let dbHealth = { ok: true, at: 0 };
+async function dbReachable() {
+  if (Date.now() - dbHealth.at < 15000) return dbHealth.ok;
+  try { dbHealth = { ok: await store.health(), at: Date.now() }; }
+  catch { dbHealth = { ok: false, at: Date.now() }; }
+  return dbHealth.ok;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -200,7 +206,7 @@ route('POST', '/api/auth/signup', async (req, res, body) => {
     `${user.name} (${user.department}) created an account.`));
   const token = crypto.randomBytes(24).toString('hex');
   db.tokens[token] = user.id;
-  persist();
+  await persist();
   send(res, 200, { token, user: sanitizeUser(user), snapshot: snapshotFor(user.id) });
 });
 
@@ -212,13 +218,13 @@ route('POST', '/api/auth/login', async (req, res, body) => {
   if (!user.active) return send(res, 403, { error: 'This account has been deactivated. Contact a cofounder.' });
   const token = crypto.randomBytes(24).toString('hex');
   db.tokens[token] = user.id;
-  persist();
+  await persist();
   send(res, 200, { token, user: sanitizeUser(user), snapshot: snapshotFor(user.id) });
 });
 
 route('POST', '/api/auth/logout', async (req, res, _body, user, token) => {
   if (token) delete db.tokens[token];
-  persist();
+  await persist();
   send(res, 200, { ok: true });
 });
 
@@ -240,7 +246,7 @@ route('POST', '/api/notifications/read', async (req, res, body, user) => {
     const n = db.notifications.find(x => x.id === id && x.userId === user.id);
     if (n) n.read = true;
   });
-  persist();
+  await persist();
   broadcastSnapshot();
   send(res, 200, { ok: true, snapshot: snapshotFor(user.id) });
 });
@@ -278,7 +284,7 @@ route('POST', '/api/tasks', async (req, res, body, user) => {
   activity(user.id, 'task_update', `${user.name} created task "${task.title}"`, task.id);
   assignees.forEach(id => id !== user.id && notify(id, 'task_assigned', 'New task assigned',
     `${user.name} assigned you "${task.title}". Deadline: ${task.deadline}.`, { id: task.id, type: 'task' }));
-  persist(); broadcastSnapshot();
+  await persist(); broadcastSnapshot();
   send(res, 200, { task, snapshot: snapshotFor(user.id) });
 });
 
@@ -319,7 +325,7 @@ route('PATCH', '/api/tasks/:id', async (req, res, body, user, _token, params) =>
     task.assigneeIds.forEach(id => id !== user.id && notify(id, 'deadline_changed', 'Deadline changed',
       `The deadline for "${task.title}" is now ${body.deadline}.`, { id: task.id, type: 'task' }));
   }
-  persist(); broadcastSnapshot();
+  await persist(); broadcastSnapshot();
   send(res, 200, { task, snapshot: snapshotFor(user.id) });
 });
 
@@ -340,7 +346,7 @@ route('POST', '/api/tasks/:id/comments', async (req, res, body, user, _token, pa
       `${user.name} commented on "${task.title}": ${content.slice(0, 60)}${content.length > 60 ? '…' : ''}`,
       { id: task.id, type: 'task' });
   });
-  persist(); broadcastSnapshot();
+  await persist(); broadcastSnapshot();
   send(res, 200, { task, snapshot: snapshotFor(user.id) });
 });
 
@@ -364,7 +370,7 @@ route('POST', '/api/projects', async (req, res, body, user) => {
   activity(user.id, 'collaboration', `${user.name} created ${project.isCrossTeam ? 'cross-team ' : ''}project "${project.title}"`, project.id);
   project.memberIds.forEach(id => id !== user.id && notify(id, 'added_to_project', 'Added to a project',
     `You were added to "${project.title}".`, { id: project.id, type: 'project' }));
-  persist(); broadcastSnapshot();
+  await persist(); broadcastSnapshot();
   send(res, 200, { project, snapshot: snapshotFor(user.id) });
 });
 
@@ -378,7 +384,7 @@ route('PATCH', '/api/projects/:id', async (req, res, body, user, _token, params)
     if (k in body) project[k] = body[k];
   });
   if (Array.isArray(body.departmentIds)) project.isCrossTeam = body.departmentIds.length > 1;
-  persist(); broadcastSnapshot();
+  await persist(); broadcastSnapshot();
   send(res, 200, { project, snapshot: snapshotFor(user.id) });
 });
 
@@ -400,7 +406,7 @@ route('POST', '/api/projects/:id/discussions', async (req, res, body, user, _tok
         `${user.name} mentioned you in "${project.title}" discussion.`, { id: project.id, type: 'project' });
     }
   });
-  persist(); broadcastSnapshot();
+  await persist(); broadcastSnapshot();
   send(res, 200, { project, snapshot: snapshotFor(user.id) });
 });
 
@@ -433,7 +439,7 @@ route('POST', '/api/reports', async (req, res, body, user) => {
       notify(user.managerId, 'report_submitted', 'Daily report submitted',
         `${user.name} submitted today's work report for your review.`, { id: report.id, type: 'report' });
   }
-  persist(); broadcastSnapshot();
+  await persist(); broadcastSnapshot();
   send(res, 200, { report, snapshot: snapshotFor(user.id) });
 });
 
@@ -453,7 +459,7 @@ route('PATCH', '/api/reports/:id', async (req, res, body, user, _token, params) 
     report.status === 'approved' ? 'Work report approved' : 'Changes requested',
     `${user.name} ${report.status === 'approved' ? 'approved' : 'requested changes on'} your daily report.${report.feedback ? ` Feedback: ${report.feedback}` : ''}`,
     { id: report.id, type: 'report' });
-  persist(); broadcastSnapshot();
+  await persist(); broadcastSnapshot();
   send(res, 200, { report, snapshot: snapshotFor(user.id) });
 });
 
@@ -477,7 +483,7 @@ route('POST', '/api/teams', async (req, res, body, user) => {
       `You now have access to the ${team.name} workspace.`, { id: team.id, type: 'project' });
   });
   activity(user.id, 'collaboration', `${user.name} created the ${team.name} workspace`, team.id);
-  persist(); broadcastSnapshot();
+  await persist(); broadcastSnapshot();
   send(res, 200, { team, snapshot: snapshotFor(user.id) });
 });
 
@@ -522,7 +528,7 @@ route('PATCH', '/api/teams/:id', async (req, res, body, user, _token, params) =>
       `You were removed from the ${team.name} workspace.`, { id: team.id, type: 'project' }));
   }
   activity(user.id, 'collaboration', `${user.name} updated the ${team.name} workspace`, team.id);
-  persist(); broadcastSnapshot();
+  await persist(); broadcastSnapshot();
   send(res, 200, { team, snapshot: snapshotFor(user.id) });
 });
 
@@ -533,7 +539,7 @@ route('DELETE', '/api/teams/:id', async (req, res, _body, user, _token, params) 
   if (idx === -1) return send(res, 404, { error: 'Team not found.' });
   const [team] = db.teams.splice(idx, 1);
   activity(user.id, 'collaboration', `${user.name} deleted the ${team.name} workspace`, team.id);
-  persist(); broadcastSnapshot();
+  await persist(); broadcastSnapshot();
   send(res, 200, { ok: true, snapshot: snapshotFor(user.id) });
 });
 
@@ -559,7 +565,7 @@ route('POST', '/api/users', async (req, res, body, user) => {
   notify(newUser.id, 'added_to_project', 'Welcome to bynd-tracker',
     `${user.name} created your account. Sign in with your email and password demo123.`);
   activity(user.id, 'general', `${user.name} added ${newUser.name} to the organization`, newUser.id);
-  persist(); broadcastSnapshot();
+  await persist(); broadcastSnapshot();
   send(res, 200, { user: sanitizeUser(newUser), snapshot: snapshotFor(user.id) });
 });
 
@@ -596,7 +602,7 @@ route('PATCH', '/api/users/:id', async (req, res, body, user, _token, params) =>
     if ('role' in body || 'active' in body || 'department' in body)
       return send(res, 403, { error: 'Role, department and status changes require a cofounder.' });
   }
-  persist(); broadcastSnapshot();
+  await persist(); broadcastSnapshot();
   send(res, 200, { user: sanitizeUser(target), snapshot: snapshotFor(user.id) });
 });
 
@@ -655,11 +661,15 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // Health check for Render
+  // Health check for Render + the frontend's server probe
   if (pathname === '/health') {
     setCors(req, res);
+    const dbOk = await dbReachable();
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, users: db.users.length, uptime: process.uptime() }));
+    res.end(JSON.stringify({
+      ok: true, db: store.kind, dbOk,
+      users: db.users.length, uptime: process.uptime(),
+    }));
     return;
   }
 
@@ -683,5 +693,19 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-load();
-server.listen(PORT, () => console.log(`bynd-tracker realtime server listening on http://localhost:${PORT}`));
+try {
+  await load();
+} catch (err) {
+  console.error('[boot] could not load data from the store:', err.message);
+  process.exit(1);
+}
+
+server.listen(PORT, () =>
+  console.log(`bynd-tracker realtime server on http://localhost:${PORT} (store: ${store.kind})`));
+
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.on(sig, async () => {
+    try { await store.close(); } catch {}
+    process.exit(0);
+  });
+}

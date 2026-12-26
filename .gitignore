@@ -3,3 +3,5 @@ dist
 server/db.json
 .DS_Store
 *.local
+.env
+.env.local

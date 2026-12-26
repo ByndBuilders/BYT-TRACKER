@@ -8,14 +8,20 @@
     "dev:web": "vite",
     "server": "node server/index.mjs",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "db:migrate": "node server/db-cli.mjs migrate",
+    "db:stats": "node server/db-cli.mjs stats",
+    "db:export": "node server/db-cli.mjs export",
+    "db:import": "node server/db-cli.mjs import",
+    "test:pg": "node scripts/test-pg-e2e.mjs"
   },
   "dependencies": {
+    "lucide-react": "^0.436.0",
+    "pg": "^8.23.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.26.2",
-    "recharts": "^2.12.7",
-    "lucide-react": "^0.436.0"
+    "recharts": "^2.12.7"
   },
   "devDependencies": {
     "@types/react": "^18.3.5",

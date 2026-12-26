@@ -38,11 +38,16 @@ export const TaskCreateModal: React.FC<TaskCreateModalProps> = ({ open, onClose,
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    if (open) {
-      setTitle(''); setDescription(''); setDepartment(currentUser?.department || '');
-      setAssigneeIds([]); setDeadline(''); setErrors({});
+    if (open && currentUser) {
+      // Start from the department this form was opened for, but only if it is a real workspace.
+      const depts = currentUser.role === 'ceo' ? teams.map(t => t.name) : [currentUser.department];
+      const preferred = defaultDepartment || currentUser.department;
+      setTitle(''); setDescription('');
+      setDepartment(depts.includes(preferred) ? preferred : '');
+      setProjectId(''); setAssigneeIds([]); setAssignToTeam(false); setDeadline(''); setErrors({});
     }
-  }, [open, currentUser]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, currentUser, defaultDepartment]);
 
   if (!currentUser) return null;
 
@@ -57,9 +62,16 @@ export const TaskCreateModal: React.FC<TaskCreateModalProps> = ({ open, onClose,
     u.active && u.department === department && u.role !== 'ceo'
   );
 
-  const availableProjects = projects.filter(p =>
-    isCEO ? true : (p.departmentIds.includes(currentUser.department) || p.memberIds.includes(currentUser.id))
-  );
+  // Department → project → who you can assign: each step filters the next one.
+  const availableProjects = projects.filter(p => {
+    if (!department || !p.departmentIds.includes(department)) return false;
+    return isCEO ? true : (p.departmentIds.includes(currentUser.department) || p.memberIds.includes(currentUser.id));
+  });
+
+  const selectedProject = projectId ? projects.find(p => p.id === projectId) : undefined;
+  const assignableUsers = selectedProject
+    ? users.filter(u => u.active && u.role !== 'ceo' && selectedProject.memberIds.includes(u.id))
+    : departmentUsers;
 
   const validate = (): boolean => {
     const errs: Record<string, string> = {};
@@ -77,7 +89,7 @@ export const TaskCreateModal: React.FC<TaskCreateModalProps> = ({ open, onClose,
     if (!validate()) return;
 
     const teamMembers = assignToTeam
-      ? departmentUsers.map(u => u.id)
+      ? assignableUsers.map(u => u.id)
       : assigneeIds;
 
     const created = await createTask({
@@ -134,26 +146,42 @@ export const TaskCreateModal: React.FC<TaskCreateModalProps> = ({ open, onClose,
           onChange={e => setDescription(e.target.value)}
         />
 
-        <div className="grid grid-cols-2 gap-4">
+        <div className="space-y-4">
           <Select
             label="Department *"
             value={department}
-            onChange={e => { setDepartment(e.target.value as Department); setAssigneeIds([]); }}
+            onChange={e => {
+              const next = e.target.value as Department;
+              setDepartment(next);
+              setAssigneeIds([]);
+              setProjectId('');
+              setAssignToTeam(false);
+            }}
             error={errors.department}
             options={[
               { value: '', label: 'Select department' },
               ...availableDepartments.map(d => ({ value: d, label: d })),
             ]}
           />
-          <Select
-            label="Project"
-            value={projectId}
-            onChange={e => setProjectId(e.target.value)}
-            options={[
-              { value: '', label: 'No project' },
-              ...availableProjects.map(p => ({ value: p.id, label: p.title })),
-            ]}
-          />
+          <div>
+            <Select
+              label="Project"
+              value={projectId}
+              disabled={!department}
+              onChange={e => { setProjectId(e.target.value); setAssigneeIds([]); }}
+              options={[
+                { value: '', label: department ? 'No project' : 'Select a department first' },
+                ...availableProjects.map(p => ({ value: p.id, label: p.title })),
+              ]}
+            />
+            <p className="text-xs text-slate-400 mt-1">
+              {!department
+                ? 'Pick a department to see its projects.'
+                : availableProjects.length === 0
+                  ? `No projects include ${department} yet — the task will be created without a project.`
+                  : `${availableProjects.length} project${availableProjects.length === 1 ? '' : 's'} include ${department}.`}
+            </p>
+          </div>
         </div>
 
         {/* Assignees */}
@@ -170,22 +198,27 @@ export const TaskCreateModal: React.FC<TaskCreateModalProps> = ({ open, onClose,
                   onChange={e => { setAssignToTeam(e.target.checked); setAssigneeIds([]); }}
                   className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                 />
-                <Users2 size={14} /> Assign to entire team
+                <Users2 size={14} /> {selectedProject ? 'Assign to everyone on this project' : 'Assign to entire team'}
               </label>
             )}
           </div>
 
           {assignToTeam ? (
             <div className="border border-indigo-200 bg-indigo-50/50 rounded-lg px-4 py-3 text-sm text-indigo-700">
-              This task will be assigned to all active members of <strong>{department}</strong>.
+              This task will be assigned to {selectedProject ? <>all members of <strong>{selectedProject.title}</strong></> : <>all active members of <strong>{department}</strong></>}.
             </div>
           ) : (
             <div className="border border-slate-200 rounded-lg p-2 max-h-44 overflow-y-auto">
-              {departmentUsers.length === 0 && (
-                <p className="text-sm text-slate-400 text-center py-4">Select a department to see its members.</p>
+              {assignableUsers.length === 0 && (
+                <p className="text-sm text-slate-400 text-center py-4">
+                  {department ? 'No assignable people here yet.' : 'Select a department to see its members.'}
+                </p>
+              )}
+              {selectedProject && assignableUsers.length > 0 && (
+                <p className="text-xs text-slate-400 px-1 pb-1">Members of {selectedProject.title}</p>
               )}
               <div className="flex flex-wrap gap-2">
-                {departmentUsers.map(u => {
+                {assignableUsers.map(u => {
                   const selected = assigneeIds.includes(u.id);
                   return (
                     <button

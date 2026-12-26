@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
-  LayoutDashboard, CheckSquare, Users, FolderKanban, Share2,
+  LayoutDashboard, CheckSquare, Users, FolderKanban,
   FileText, ClipboardCheck, Calendar, BarChart2, Bell,
   Settings, LogOut, Building2, ChevronDown, ChevronRight,
-  ListTodo, UserCircle, Send, Eye, Layers
+  ListTodo, UserCircle, Eye, Layers
 } from 'lucide-react';
 import { cn } from '../../utils/helpers';
 import { useAuth } from '../../context/AuthContext';
@@ -37,8 +37,7 @@ export const Sidebar: React.FC<{ collapsed?: boolean }> = ({ collapsed }) => {
     { label: 'My Tasks', to: '/my-tasks', icon: <CheckSquare size={18} /> },
     { label: 'All Tasks', to: '/tasks', icon: <ListTodo size={18} /> },
     { label: 'Projects', to: '/projects', icon: <FolderKanban size={18} /> },
-    { label: 'Cross-Team', to: '/collaboration', icon: <Share2 size={18} /> },
-    { label: 'Work Reports', to: '/reports', icon: <FileText size={18} /> },
+    { label: 'Daily Updates', to: '/reports', icon: <FileText size={18} /> },
     { label: 'Work Reviews', to: '/reviews', icon: <ClipboardCheck size={18} /> },
     { label: 'Employees', to: '/employees', icon: <Users size={18} /> },
     { label: 'Calendar', to: '/calendar', icon: <Calendar size={18} /> },
@@ -49,7 +48,7 @@ export const Sidebar: React.FC<{ collapsed?: boolean }> = ({ collapsed }) => {
   ];
 
   const leadNav: NavItem[] = [
-    { label: 'Team Overview', to: '/dashboard', icon: <LayoutDashboard size={18} /> },
+    { label: 'Overview', to: '/dashboard', icon: <LayoutDashboard size={18} /> },
     { label: 'My Tasks', to: '/my-tasks', icon: <CheckSquare size={18} /> },
     { label: 'Team Tasks', to: '/tasks', icon: <ListTodo size={18} /> },
     { label: 'Team Projects', to: '/projects', icon: <FolderKanban size={18} /> },
@@ -66,8 +65,7 @@ export const Sidebar: React.FC<{ collapsed?: boolean }> = ({ collapsed }) => {
     { label: 'My Dashboard', to: '/dashboard', icon: <LayoutDashboard size={18} /> },
     { label: 'My Tasks', to: '/my-tasks', icon: <CheckSquare size={18} /> },
     { label: 'My Projects', to: '/projects', icon: <FolderKanban size={18} /> },
-    { label: 'Daily Updates', to: '/reports', icon: <FileText size={18} /> },
-    { label: 'My Submissions', to: '/submissions', icon: <Send size={18} /> },
+    { label: 'Daily Updates', to: '/submissions', icon: <FileText size={18} /> },
     { label: 'Calendar', to: '/calendar', icon: <Calendar size={18} /> },
     { label: 'Notifications', to: '/notifications', icon: <Bell size={18} />, badge: unreadCount },
     { label: 'Profile', to: '/profile', icon: <UserCircle size={18} /> },

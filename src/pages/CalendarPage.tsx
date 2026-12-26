@@ -37,6 +37,13 @@ const CalendarPage: React.FC = () => {
       ? reports.filter(r => !r.isDraft && users.find(u => u.id === r.employeeId)?.department === currentUser.department)
       : reports.filter(r => !r.isDraft && r.employeeId === currentUser.id);
 
+  // Hours logged per day, summed from submitted (non-draft) reports
+  const hoursByDate: Record<string, number> = {};
+  visibleReportList.forEach(r => {
+    hoursByDate[r.date] = (hoursByDate[r.date] || 0) + (Number(r.hoursSpent) || 0);
+  });
+  const fmtHours = (h: number) => String(Math.round(h * 10) / 10);
+
   const items: CalItem[] = useMemo(() => {
     const list: CalItem[] = [];
     visibleTaskList.forEach(t => list.push({
@@ -49,7 +56,7 @@ const CalendarPage: React.FC = () => {
       onClick: () => navigate(`/projects/${p.id}`),
     })));
     visibleReportList.forEach(r => list.push({
-      id: `s-${r.id}`, date: r.date, title: `Report by ${users.find(u => u.id === r.employeeId)?.name.split(' ')[0] || 'you'}`, kind: 'submission',
+      id: `s-${r.id}`, date: r.date, title: `Report by ${users.find(u => u.id === r.employeeId)?.name.split(' ')[0] || 'you'} · ${fmtHours(Number(r.hoursSpent) || 0)}h`, kind: 'submission',
       onClick: () => navigate(currentUser.role === 'employee' ? '/submissions' : '/reviews'),
     }));
     return list;
@@ -70,6 +77,12 @@ const CalendarPage: React.FC = () => {
   };
 
   const itemsFor = (dateStr: string) => items.filter(i => i.date === dateStr);
+
+  const monthPrefix = `${year}-${String(month + 1).padStart(2, '0')}`;
+  const monthHours = Object.entries(hoursByDate)
+    .filter(([date]) => date.startsWith(monthPrefix))
+    .reduce((sum, [, h]) => sum + h, 0);
+  const weekHours = (days: { ds: string }[]) => days.reduce((sum: number, d) => sum + (hoursByDate[d.ds] || 0), 0);
 
   // Agenda list
   const agenda = [...items].filter(i => i.date >= todayStr).sort((a, b) => a.date.localeCompare(b.date));
@@ -101,8 +114,8 @@ const CalendarPage: React.FC = () => {
         <h1 className="text-2xl font-bold text-slate-900">Calendar</h1>
         <p className="text-sm text-slate-500 mt-1">
           {currentUser.role === 'ceo'
-            ? 'Every deadline, milestone and submission across the company.'
-            : 'Your deadlines plus milestones from projects you can access.'}
+            ? 'Every deadline, milestone, submission and hours logged across the company.'
+            : 'Your deadlines plus milestones from projects you can access, with hours logged per day.'}
         </p>
       </div>
 
@@ -122,11 +135,20 @@ const CalendarPage: React.FC = () => {
       </div>
 
       {/* Legend */}
-      <div className="flex flex-wrap gap-4 text-xs text-slate-500">
+      <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500">
         <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-red-500" /> Urgent task deadline</span>
         <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-indigo-400" /> Task deadline</span>
         <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-violet-500" /> Project milestone</span>
         <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-emerald-500" /> Report submitted</span>
+        <span className="flex items-center gap-1.5"><span className="px-1.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-100 text-indigo-700 font-semibold text-[10px]">6h</span> Hours logged (from submitted reports)</span>
+        {view === 'month' && (
+          <span className="ml-auto text-slate-600 font-medium">
+            {fmtHours(monthHours)}h logged in {cursor.toLocaleDateString('en-IN', { month: 'long' })}
+          </span>
+        )}
+        {view === 'week' && (
+          <span className="ml-auto text-slate-600 font-medium">{fmtHours(weekHours(weekItems()))}h logged this week</span>
+        )}
       </div>
 
       {/* Month view */}
@@ -146,8 +168,15 @@ const CalendarPage: React.FC = () => {
               const isPast = ds < todayStr;
               return (
                 <div key={i} className={cn('min-h-24 border-b border-r border-slate-50 p-1.5', isPast && 'bg-slate-50/60')}>
-                  <div className={cn('w-6 h-6 flex items-center justify-center rounded-full text-xs font-medium',
-                    isToday ? 'bg-indigo-600 text-white' : 'text-slate-500')}>{parseInt(ds.slice(-2))}</div>
+                  <div className="flex items-center justify-between gap-1">
+                    <div className={cn('w-6 h-6 flex items-center justify-center rounded-full text-xs font-medium',
+                      isToday ? 'bg-indigo-600 text-white' : 'text-slate-500')}>{parseInt(ds.slice(-2))}</div>
+                    {(hoursByDate[ds] || 0) > 0 && (
+                      <span className="text-[10px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-100 px-1.5 py-0.5 rounded-full" title={`${fmtHours(hoursByDate[ds])} hours logged`}>
+                        {fmtHours(hoursByDate[ds])}h
+                      </span>
+                    )}
+                  </div>
                   <div className="mt-1 space-y-1">
                     {dayItems.slice(0, 3).map(item => (
                       <button key={item.id} onClick={item.onClick} className="w-full text-left px-1.5 py-0.5 rounded text-[11px] truncate hover:bg-slate-100 transition-colors flex items-center gap-1.5">
@@ -169,8 +198,11 @@ const CalendarPage: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
           {weekItems().map(({ date, ds, items: dayItems }) => (
             <Card key={ds}>
-              <CardHeader className={cn('text-sm font-semibold', ds === todayStr ? 'text-indigo-600' : 'text-slate-700')}>
-                {date.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short' })}
+              <CardHeader className={cn('text-sm font-semibold flex items-center justify-between', ds === todayStr ? 'text-indigo-600' : 'text-slate-700')}>
+                <span>{date.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short' })}</span>
+                {(hoursByDate[ds] || 0) > 0 && (
+                  <span className="text-xs font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full">{fmtHours(hoursByDate[ds])}h</span>
+                )}
               </CardHeader>
               <div className="px-4 py-3 space-y-2 min-h-24">
                 {dayItems.length === 0 && <p className="text-xs text-slate-400">Nothing scheduled.</p>}

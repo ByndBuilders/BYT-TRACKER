@@ -1,17 +1,22 @@
+# Render blueprint for the bynd-tracker API.
+#
+# The database is NOT on Render: the free Render Postgres expires 30 days after
+# creation, so the API talks to a free Neon Postgres instead (set DATABASE_URL
+# in the Render dashboard — it is a secret, never commit it).
+#
+# The frontend lives on Netlify; set VITE_API_URL there to this service's URL.
 services:
   - type: web
     name: bynd-tracker-api
     runtime: node
     plan: free
-    buildCommand: echo "no build needed"
+    buildCommand: npm ci
     startCommand: node server/index.mjs
     healthCheckPath: /health
     envVars:
-      - key: PORT
-        value: 10000
+      - key: DATABASE_URL
+        sync: false # paste the Neon connection string in the Render dashboard
       - key: ALLOWED_ORIGINS
-        value: https://bynd-track.netlify.app,https://bynd-tracker.netlify.app
-    disk:
-      name: db
-      mountPath: /data
-      sizeGB: 1
+        value: https://bynd-track.netlify.app
+      - key: NODE_VERSION
+        value: 22.24.0

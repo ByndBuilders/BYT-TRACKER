@@ -1,0 +1,225 @@
+/**
+ * Postgres store test — runs the real server (server/index.mjs) against a real
+ * Postgres wire-protocol server (PGlite, in-process) and checks:
+ *   - boot creates the schema and seeds cofounders
+ *   - auth, team/project/task/report flows work on Postgres
+ *   - a second client sees the first client's writes (shared state)
+ *   - SSE pushes a snapshot to a connected client on mutation (live sync)
+ *   - data survives a full server restart (the JSON-file-on-free-host bug)
+ *   - the repo's own API suite (scripts/e2e.mjs) passes against Postgres
+ *
+ * Run: node scripts/test-pg-e2e.mjs
+ */
+import { spawn } from 'node:child_process';
+import { rmSync } from 'node:fs';
+
+// PGlite is not a project dependency (it would slow every install and the
+// Render build). Install it once to run this test:
+//   npm i -D @electric-sql/pglite @electric-sql/pglite-socket
+let PGlite;
+let PGLiteSocketServer;
+try {
+  ({ PGlite } = await import('@electric-sql/pglite'));
+  ({ PGLiteSocketServer } = await import('@electric-sql/pglite-socket'));
+} catch {
+  console.error(
+    'test:pg needs a local Postgres to run against:\n' +
+    '  npm i -D @electric-sql/pglite @electric-sql/pglite-socket\n' +
+    'then re-run: npm run test:pg',
+  );
+  process.exit(1);
+}
+
+const DATA_DIR = '/tmp/bynd-pg-test-data';
+const PG_PORT = 55435;
+const API_PORT = 8799;
+const BASE = `http://127.0.0.1:${API_PORT}`;
+const DATABASE_URL = `postgres://postgres:postgres@127.0.0.1:${PG_PORT}/postgres`;
+
+const results = [];
+const check = (name, ok, extra = '') => {
+  results.push({ name, ok });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? ` — ${extra}` : ''}`);
+};
+
+async function call(path, { method = 'GET', token, body } = {}) {
+  const res = await fetch(BASE + path, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let data = {};
+  try { data = await res.json(); } catch {}
+  return { status: res.status, data };
+}
+
+async function waitForHealth(timeoutMs = 60_000) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    try {
+      const res = await fetch(`${BASE}/health`, { signal: AbortSignal.timeout(3000) });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.ok === true) return data;
+      }
+    } catch {}
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  throw new Error('server did not become healthy');
+}
+
+function startServer(extraEnv = {}) {
+  const child = spawn('node', ['server/index.mjs'], {
+    env: {
+      ...process.env,
+      PORT: String(API_PORT),
+      DATABASE_URL,
+      PG_POOL_MAX: '3',
+      ALLOWED_ORIGINS: 'https://bynd-track.netlify.app',
+      ...extraEnv,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stdout.on('data', (d) => process.stdout.write(`  [api] ${d}`));
+  child.stderr.on('data', (d) => process.stdout.write(`  [api:err] ${d}`));
+  return child;
+}
+
+async function stopServer(child) {
+  if (!child || child.exitCode !== null) return;
+  child.kill('SIGTERM');
+  await new Promise((resolve) => {
+    const t = setTimeout(() => { child.kill('SIGKILL'); resolve(); }, 5000);
+    child.on('exit', () => { clearTimeout(t); resolve(); });
+  });
+}
+
+const db = await PGlite.create({ dataDir: DATA_DIR });
+const socketServer = new PGLiteSocketServer({ db, port: PG_PORT, host: '127.0.0.1', maxConnections: 10 });
+await socketServer.start();
+console.log(`pglite postgres listening on ${PG_PORT}`);
+
+let api = startServer();
+let failed = false;
+try {
+  const health = await waitForHealth();
+  check('boot on postgres + /health reports the store', health.db === 'postgres', `db=${health.db} users=${health.users}`);
+  check('schema + cofounder seed on first boot', health.users === 3, `users=${health.users}`);
+
+  // ── auth ──
+  let r = await call('/api/auth/login', { method: 'POST', body: { email: 'cofounder-1@startup.com', password: 'demo123' } });
+  check('cofounder login from the DB', r.status === 200 && r.data.user?.role === 'ceo');
+  const ct = r.data.token;
+
+  const employeeEmail = `priya.${Date.now()}@startup.com`;
+  r = await call('/api/auth/signup', { method: 'POST', body: { name: 'Priya Nair', email: employeeEmail, password: 'secret123', department: 'Development', designation: 'Frontend Engineer', role: 'employee' } });
+  check('employee signup', r.status === 200 && !!r.data.token, r.data.error || '');
+  const ut = r.data.token;
+  const uid = r.data.user?.id;
+
+  // ── team + project + task (cofounder) ──
+  r = await call('/api/teams', { method: 'POST', token: ct, body: { name: 'Development', description: 'Product engineering', leadId: uid, memberIds: [uid] } });
+  check('create team workspace', r.status === 200 && r.data.team?.name === 'Development', r.data.error || '');
+  const teamId = r.data.team?.id;
+
+  r = await call('/api/projects', { method: 'POST', token: ct, body: { title: 'Mobile App Revamp', description: 'v2', departmentIds: ['Development'], deadline: '2027-02-01' } });
+  check('create project', r.status === 200 && !!r.data.project?.id, r.data.error || '');
+  const projectId = r.data.project?.id;
+
+  r = await call('/api/tasks', { method: 'POST', token: ct, body: { title: 'Push notification service', description: 'APNs + FCM', department: 'Development', projectId, assigneeIds: [uid], deadline: '2027-01-20', priority: 'high' } });
+  check('create task', r.status === 200 && !!r.data.task?.id, r.data.error || '');
+  const taskId = r.data.task?.id;
+
+  // ── shared state: the employee's own session sees the task ──
+  r = await call('/api/bootstrap', { token: ut });
+  check('second client sees the task the first client created', (r.data.tasks || []).some((t) => t.id === taskId));
+  check('employee got the assignment notification', (r.data.notifications || []).some((n) => n.title === 'New task assigned'));
+
+  // ── live sync over SSE ──
+  const sseEvents = [];
+  const ac = new AbortController();
+  const ssePromise = (async () => {
+    const res = await fetch(`${BASE}/events?token=${encodeURIComponent(ut)}`, { signal: ac.signal });
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let idx;
+        while ((idx = buf.indexOf('\n\n')) !== -1) {
+          const chunk = buf.slice(0, idx);
+          buf = buf.slice(idx + 2);
+          const ev = /^event: (.+)$/m.exec(chunk)?.[1];
+          if (ev) sseEvents.push(ev);
+        }
+      }
+    } catch {}
+  })();
+  await new Promise((r) => setTimeout(r, 700));
+
+  r = await call('/api/tasks', { method: 'POST', token: ct, body: { title: 'Realtime check', description: 'sse', department: 'Development', projectId, assigneeIds: [uid], deadline: '2027-01-25' } });
+  check('create a second task while the employee is connected', r.status === 200);
+  await new Promise((r) => setTimeout(r, 1200));
+  ac.abort();
+  await ssePromise;
+  check('SSE pushed hello + snapshot to the connected employee', sseEvents.includes('hello') && sseEvents.includes('snapshot'), sseEvents.join(','));
+
+  // ── report flow ──
+  r = await call('/api/reports', { method: 'POST', token: ut, body: { workedOn: 'Push notifications', accomplishments: 'Wired APNs', taskIds: [taskId], hoursSpent: 6.5 } });
+  check('employee submits a daily report', r.status === 200 && !!r.data.report?.id, r.data.error || '');
+  const reportId = r.data.report?.id;
+
+  r = await call('/api/bootstrap', { token: ct });
+  check('cofounder sees the report', (r.data.reports || []).some((x) => x.id === reportId));
+
+  r = await call(`/api/reports/${reportId}`, { method: 'PATCH', token: ct, body: { status: 'approved', feedback: 'Looks good' } });
+  check('cofounder approves the report', r.status === 200 && r.data.report?.status === 'approved');
+
+  // ── durability: full restart against the same database ──
+  await stopServer(api);
+  api = startServer();
+  const health2 = await waitForHealth();
+  check('restart: schema reload, no re-seed', health2.users >= 4, `users=${health2.users}`);
+
+  r = await call('/api/auth/login', { method: 'POST', body: { email: employeeEmail, password: 'secret123' } });
+  check('restart: the employee can still log in (password hash persisted)', r.status === 200, r.data.error || '');
+  const ut2 = r.data.token;
+  r = await call('/api/bootstrap', { token: ut2 });
+  check('restart: task survived', (r.data.tasks || []).some((t) => t.id === taskId));
+  check('restart: report survived with approval', (r.data.reports || []).some((x) => x.id === reportId && x.status === 'approved'));
+  check('restart: team + project survived', (r.data.teams || []).some((t) => t.id === teamId) && (r.data.projects || []).some((p) => p.id === projectId));
+  check('restart: unread state/notifications survived', (r.data.notifications || []).length > 0);
+
+  // ── the repo's own API suite, against Postgres ──
+  const e2e = spawn('node', ['scripts/e2e.mjs'], { env: { ...process.env, BASE }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  e2e.stdout.on('data', (d) => { out += d; });
+  e2e.stderr.on('data', (d) => { out += d; });
+  const code = await new Promise((res) => e2e.on('exit', res));
+  const fails = out.split('\n').filter((l) => l.startsWith('FAIL'));
+  const passes = out.split('\n').filter((l) => l.startsWith('PASS')).length;
+  check(`repo API suite passes on postgres (${passes} checks)`, code === 0 && fails.length === 0, fails.join(' | '));
+  if (fails.length) console.log(out);
+} catch (err) {
+  failed = true;
+  console.error('harness error:', err);
+} finally {
+  await stopServer(api);
+  await socketServer.stop();
+  await db.close();
+}
+
+const bad = results.filter((r) => !r.ok);
+console.log(`\n${results.length - bad.length}/${results.length} checks passed`);
+if (bad.length || failed) {
+  console.log('FAILED:', bad.map((b) => b.name).join('; '));
+  process.exitCode = 1;
+} else if (process.env.KEEP_PG_DATA !== '1') {
+  rmSync(DATA_DIR, { recursive: true, force: true });
+}

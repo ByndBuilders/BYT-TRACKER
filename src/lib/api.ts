@@ -8,9 +8,21 @@ import { localApiCall } from './localDb';
 const TOKEN_KEY = 'bynd_token';
 
 // VITE_API_URL is set at Netlify build time to the Render service URL.
-// e.g. https://bynd-tracker-api.onrender.com
+// e.g. https://bynd-track.onrender.com
 // Empty string = same-origin (local dev, Vite proxy).
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+
+// When a backend is configured, it is the only source of truth. The
+// per-browser localStorage copy is a static-demo fallback and must never take
+// over silently: two people would then see two different teams.
+const BACKEND_CONFIGURED = API_BASE.length > 0;
+
+const PROBE_TIMEOUT_MS = 15000;
+const PROBE_ATTEMPTS = BACKEND_CONFIGURED ? 4 : 1;
+const PROBE_GAP_MS = 3000;
+
+export const SERVER_UNREACHABLE =
+  'Cannot reach the server. It may be waking up from sleep, which takes about a minute — try again shortly.';
 
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -37,20 +49,29 @@ export function detectMode(): Promise<'server' | 'local'> {
   if (_probePromise) return _probePromise;
 
   _probePromise = (async () => {
-    try {
-      const probeUrl = API_BASE ? `${API_BASE}/health` : '/health';
-      const res = await fetch(probeUrl, {
-        method: 'GET',
-        signal: AbortSignal.timeout(5000),
-      });
-      const ct = res.headers.get('content-type') || '';
-      if (!ct.includes('application/json')) { _mode = 'local'; return 'local'; }
-      const data = await res.json();
-      if (data?.ok === true) { _mode = 'server'; return 'server'; }
-      _mode = 'local'; return 'local';
-    } catch {
-      _mode = 'local'; return 'local';
+    for (let attempt = 0; attempt < PROBE_ATTEMPTS; attempt++) {
+      if (attempt) await new Promise(r => setTimeout(r, PROBE_GAP_MS));
+      try {
+        const probeUrl = API_BASE ? `${API_BASE}/health` : '/health';
+        const res = await fetch(probeUrl, {
+          method: 'GET',
+          signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+        });
+        const ct = res.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) continue;
+        const data = await res.json();
+        if (data?.ok === true) { _mode = 'server'; return 'server'; }
+      } catch {
+        // host asleep or offline — try again
+      }
     }
+    if (BACKEND_CONFIGURED) {
+      // Do not fall back to localStorage: allow a later call to re-probe.
+      _probePromise = null;
+      throw new Error(SERVER_UNREACHABLE);
+    }
+    _mode = 'local';
+    return 'local';
   })();
 
   return _probePromise;
@@ -75,17 +96,29 @@ export async function api<T = any>(
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (token) headers.Authorization = `Bearer ${token}`;
 
+    const send = () => fetch(url, {
+      method,
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    });
+
     let res: Response;
     try {
-      res = await fetch(url, {
-        method,
-        headers,
-        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-      });
+      res = await send();
     } catch {
-      // Server unreachable mid-session → fall to local
-      _mode = 'local';
-      return api<T>(path, options);
+      // One retry: the API host may be waking from sleep.
+      try {
+        await new Promise(r => setTimeout(r, 1500));
+        res = await send();
+      } catch {
+        throw new ApiError(SERVER_UNREACHABLE, 0);
+      }
+    }
+
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      // A host that is still booting answers with its own HTML page.
+      throw new ApiError(SERVER_UNREACHABLE, 503);
     }
 
     let data: any = {};

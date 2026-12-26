@@ -27,7 +27,7 @@ const viewTabs = [
   { id: 'activity', label: 'Activity', icon: <Activity size={14} /> },
 ];
 
-export const TeamWorkspace: React.FC<{ department: Department }> = ({ department }) => {
+export const TeamWorkspace: React.FC<{ department: Department; isDashboard?: boolean }> = ({ department, isDashboard = false }) => {
   const { currentUser } = useAuth();
   const { tasks, users, teams, reports, projects, activityFeed } = useApp();
   const navigate = useNavigate();
@@ -83,7 +83,7 @@ export const TeamWorkspace: React.FC<{ department: Department }> = ({ department
           </div>
           <p className="text-sm text-slate-500 mt-1">{team.description} Team lead: {lead?.name}.</p>
         </div>
-        {(isCEO || isLeadHere) && (
+        {(isCEO || isLeadHere) && isDashboard && (
           <button onClick={() => setCreateOpen(true)} className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition-colors shadow-sm">
             <List size={15} /> Create Task
           </button>

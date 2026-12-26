@@ -1,12 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, Search, Plus, ChevronDown, X, Clock } from 'lucide-react';
+import { Bell, Search, ChevronDown, X, Clock } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/AppContext';
 import { Avatar } from '../ui/Avatar';
 import { timeAgo } from '../../utils/helpers';
 import type { Task, Project, User } from '../../types';
-import TaskCreateModal from '../tasks/TaskCreateModal';
 
 export const TopNav: React.FC = () => {
   const { currentUser, logout } = useAuth();
@@ -16,7 +15,6 @@ export const TopNav: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [createOpen, setCreateOpen] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
@@ -127,17 +125,6 @@ export const TopNav: React.FC = () => {
             )}
           </div>
 
-          {/* Quick Add */}
-          {(currentUser.role === 'ceo' || currentUser.role === 'team_lead') && (
-            <button
-              onClick={() => setCreateOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition-colors shadow-sm"
-            >
-              <Plus size={15} />
-              <span>New</span>
-            </button>
-          )}
-
           {/* Notifications */}
           <div ref={notifRef} className="relative">
             <button
@@ -217,8 +204,6 @@ export const TopNav: React.FC = () => {
           </div>
         </div>
       </header>
-
-      <TaskCreateModal open={createOpen} onClose={() => setCreateOpen(false)} />
     </>
   );
 };
