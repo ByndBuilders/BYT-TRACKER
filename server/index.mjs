@@ -12,7 +12,11 @@ const PORT = process.env.PORT ? Number(process.env.PORT) : 8787;
 // Local dev without DATABASE_URL falls back to a JSON file next to this one.
 const DB_FILE = process.env.DB_PATH || path.join(__dirname, 'db.json');
 
-// ─── Seeded cofounders (shared prototype password: demo123) ──────────────────
+// ─── Optional demo seed (opt-in only) ────────────────────────────────────────
+// Nothing is seeded by default. A fresh database starts empty, and the first
+// account created from the sign-up screen becomes the workspace owner (ceo).
+// Set SEED_DEMO=1 to put the three demo cofounders on an empty database.
+const SEED_DEMO = /^(1|true|yes)$/i.test(String(process.env.SEED_DEMO || ''));
 const COFOUNDERS = [
   { id: 'cof1', name: 'Arjun Mehta', email: 'cofounder-1@startup.com', designation: 'Cofounder' },
   { id: 'cof2', name: 'Diya Kapoor', email: 'cofounder-2@startup.com', designation: 'Cofounder' },
@@ -42,6 +46,7 @@ let db = {
 const store = await openStore({ jsonPath: DB_FILE });
 
 async function seedIfEmpty() {
+  if (!SEED_DEMO) return;
   if (db.users.length) return;
   for (const cof of COFOUNDERS) {
     const { salt, hash } = hashPassword('demo123');
@@ -187,21 +192,25 @@ route('POST', '/api/auth/signup', async (req, res, body) => {
   if (String(password).length < 6) return send(res, 400, { error: 'Password must be at least 6 characters.' });
   if (db.users.some(u => u.email.toLowerCase() === String(email).toLowerCase()))
     return send(res, 409, { error: 'An account with this email already exists. Try signing in instead.' });
-  const safeRole = role === 'team_lead' ? 'team_lead' : 'employee';
-  const dept = String(department || '').trim() || 'General';
+  // The first account in an empty database owns the workspace.
+  const isFirstUser = db.users.length === 0;
+  const safeRole = isFirstUser ? 'ceo' : role === 'team_lead' ? 'team_lead' : 'employee';
+  const dept = String(department || '').trim() || (isFirstUser ? 'Operations' : 'General');
   const { salt, hash } = hashPassword(password);
   const team = findTeamByName(dept);
   const user = {
     id: uid('u'), name: String(name).trim(), email: String(email).trim().toLowerCase(),
     salt, hash, role: safeRole, department: team ? team.name : dept,
-    designation: String(designation || 'Team Member').trim(),
+    designation: String(designation || (isFirstUser ? 'Cofounder' : 'Team Member')).trim(),
     avatar: initials(name), managerId: undefined,
     joinDate: today(), active: true,
   };
   db.users.push(user);
   if (team && !team.memberIds.includes(user.id)) team.memberIds.push(user.id);
   notify(user.id, 'added_to_project', 'Welcome to bynd-tracker',
-    `Your ${safeRole === 'team_lead' ? 'team lead' : 'team member'} account is ready. You can view your dashboard and submit daily updates.`);
+    isFirstUser
+      ? 'You created this workspace, so your account is the owner (cofounder). Create a team workspace, then invite the rest of the team by having them sign up.'
+      : `Your ${safeRole === 'team_lead' ? 'team lead' : 'team member'} account is ready. You can view your dashboard and submit daily updates.`);
   cofounders().forEach(cf => cf.id !== user.id && notify(cf.id, 'report_submitted', 'New signup',
     `${user.name} (${user.department}) created an account.`));
   const token = crypto.randomBytes(24).toString('hex');
@@ -213,8 +222,12 @@ route('POST', '/api/auth/signup', async (req, res, body) => {
 route('POST', '/api/auth/login', async (req, res, body) => {
   const { email, password } = body;
   const user = db.users.find(u => u.email.toLowerCase() === String(email || '').toLowerCase());
-  if (!user || !verifyPassword(String(password || ''), user.salt, user.hash))
-    return send(res, 401, { error: 'Incorrect email or password.' });
+  // Distinct messages: this is a small private workspace with open sign-up and no
+  // password-reset flow, so telling someone which half was wrong costs nothing and
+  // saves a support round trip.
+  if (!user) return send(res, 401, { error: 'No account with that email. Check the address, or create an account.' });
+  if (!verifyPassword(String(password || ''), user.salt, user.hash))
+    return send(res, 401, { error: 'Wrong password for that email. Try again.' });
   if (!user.active) return send(res, 403, { error: 'This account has been deactivated. Contact a cofounder.' });
   const token = crypto.randomBytes(24).toString('hex');
   db.tokens[token] = user.id;
@@ -701,7 +714,7 @@ try {
 }
 
 server.listen(PORT, () =>
-  console.log(`bynd-tracker realtime server on http://localhost:${PORT} (store: ${store.kind})`));
+  console.log(`bynd-tracker realtime server on http://localhost:${PORT} (store: ${store.kind}, seed: ${SEED_DEMO ? 'demo' : 'off'})`));
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, async () => {

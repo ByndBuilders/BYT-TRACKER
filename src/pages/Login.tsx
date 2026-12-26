@@ -4,6 +4,7 @@ import { Layers, Mail, Lock, Eye, EyeOff, CheckCircle2, AlertCircle, UserPlus, L
 import { useAuth } from '../context/AuthContext';
 import { useApp } from '../context/AppContext';
 import { Button } from '../components/ui/Button';
+import { SERVER_UNREACHABLE } from '../lib/api';
 import { cn } from '../utils/helpers';
 
 const Login: React.FC = () => {
@@ -26,19 +27,19 @@ const Login: React.FC = () => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  // forgot password
-  const [forgotOpen, setForgotOpen] = useState(false);
-  const [forgotEmail, setForgotEmail] = useState('');
-  const [forgotSent, setForgotSent] = useState(false);
-
   const [serverDown, setServerDown] = useState(false);
+
+  const failWith = (message: string) => {
+    setError(message);
+    setServerDown(message === SERVER_UNREACHABLE);
+  };
 
   const doLogin = async () => {
     setLoading(true); setError(''); setServerDown(false);
     const res = await login(email.trim(), password);
     setLoading(false);
     if (res.success) navigate('/dashboard');
-    else { setError(res.error || 'Sign-in failed.'); if ((res.error || '').includes('Cannot reach')) setServerDown(true); }
+    else failWith(res.error || 'Sign-in failed.');
   };
 
   const doSignup = async () => {
@@ -59,7 +60,7 @@ const Login: React.FC = () => {
     });
     setLoading(false);
     if (res.success) navigate('/dashboard');
-    else { setError(res.error || 'Sign-up failed.'); if ((res.error || '').includes('Cannot reach')) setServerDown(true); }
+    else failWith(res.error || 'Sign-up failed.');
   };
 
   return (
@@ -136,7 +137,7 @@ const Login: React.FC = () => {
             </div>
           )}
 
-          {mode === 'signin' && !forgotOpen && (
+          {mode === 'signin' && (
             <form className="space-y-4" onSubmit={e => { e.preventDefault(); doLogin(); }}>
               <div className="flex flex-col gap-1">
                 <label className="text-sm font-medium text-slate-700">Email address</label>
@@ -168,50 +169,12 @@ const Login: React.FC = () => {
                 </div>
               </div>
               <div className="flex items-center justify-between">
-                <button type="button" onClick={() => setForgotOpen(true)} className="text-sm text-indigo-600 hover:text-indigo-800 font-medium">
-                  Forgot password?
-                </button>
+                <span className="text-xs text-slate-400">Passwords are set when the account is created.</span>
               </div>
               <Button type="submit" loading={loading} className="w-full justify-center py-2.5">
                 {loading ? 'Signing in...' : 'Sign in'}
               </Button>
             </form>
-          )}
-
-          {mode === 'signin' && forgotOpen && (
-            <div className="space-y-4">
-              {forgotSent ? (
-                <div className="text-center py-6">
-                  <CheckCircle2 size={36} className="text-emerald-500 mx-auto mb-3" />
-                  <p className="text-sm text-slate-600">
-                    If an account exists for <strong>{forgotEmail}</strong>, a reset link would be sent.
-                    In this prototype, ask a cofounder to reset your password.
-                  </p>
-                  <Button variant="secondary" className="mt-4" onClick={() => { setForgotOpen(false); setForgotSent(false); }}>
-                    Back to sign in
-                  </Button>
-                </div>
-              ) : (
-                <form className="space-y-4" onSubmit={e => { e.preventDefault(); if (forgotEmail.trim()) setForgotSent(true); }}>
-                  <h3 className="font-semibold text-slate-900">Reset your password</h3>
-                  <p className="text-sm text-slate-500">Enter your email and we'll send a reset link.</p>
-                  <div className="relative">
-                    <Mail size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                    <input
-                      type="email"
-                      value={forgotEmail}
-                      onChange={e => setForgotEmail(e.target.value)}
-                      placeholder="you@startup.com"
-                      className="w-full border border-slate-200 rounded-lg pl-10 pr-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-                  <div className="flex gap-3">
-                    <Button variant="secondary" type="button" onClick={() => setForgotOpen(false)}>Back</Button>
-                    <Button type="submit">Send reset link</Button>
-                  </div>
-                </form>
-              )}
-            </div>
           )}
 
           {mode === 'signup' && (
@@ -308,7 +271,7 @@ const Login: React.FC = () => {
                     </button>
                   ))}
                 </div>
-                <p className="text-xs text-slate-400">Cofounder (super admin) accounts are pre-provisioned.</p>
+                <p className="text-xs text-slate-400">The first account in a new workspace becomes the owner (cofounder). Everyone after that joins as a team member or team lead.</p>
               </div>
               <Button type="submit" loading={loading} className="w-full justify-center py-2.5">
                 {loading ? 'Creating account…' : 'Create account & sign in'}

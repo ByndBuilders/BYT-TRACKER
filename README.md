@@ -30,19 +30,13 @@ npm run dev:web     # Vite dev server only
 
 ## Accounts
 
-**Cofounders (super admins, shared prototype password `demo123`)**
+Nothing is seeded by default. A fresh database starts empty, and **the first account created from the sign-up screen becomes the workspace owner (cofounder)** — full super-admin access to every team, project, task, report and submission. Everyone after that signs up as a Team Member or Team Lead.
 
-| Account | Email | Name |
-|---|---|---|
-| cofounder-1 | cofounder-1@startup.com | Arjun Mehta |
-| cofounder-2 | cofounder-2@startup.com | Diya Kapoor |
-| cofounder-3 | cofounder-3@startup.com | Kabir Nair |
+Sign-up asks for name, email, password, team/department and designation, and signs you straight in. Passwords are never stored in plaintext (scrypt + per-user salt). There is no password-reset flow: an owner or cofounder creates the account.
 
-All three have full super-admin access to every team, project, task, report and submission.
+**Demo seed (opt-in):** set `SEED_DEMO=1` before starting the server to put three demo cofounders on an empty database — cofounder-1@startup.com, cofounder-2@startup.com, cofounder-3@startup.com, all with password `demo123`. It only ever runs when the database has no users, and it is off unless you ask for it.
 
-**Everyone else** signs up from the login screen ("Create account"): name, email, password, team/department, designation, and account type (Team Member or Team Lead). Signup signs you straight in. Passwords are never stored in plaintext (scrypt + per-user salt).
-
-The app starts empty apart from the cofounders — no mock data. Cofounders create team workspaces (Workspace Management), invite people by having them sign up, create cross-team projects, and assign tasks; everyone else submits daily work reports with evidence, and reviews/approvals flow back as live notifications.
+Owners create team workspaces (Workspace Management), invite people by having them sign up, create cross-team projects, and assign tasks; everyone else submits daily work reports with evidence, and reviews/approvals flow back as live notifications.
 
 ## Realtime behavior
 

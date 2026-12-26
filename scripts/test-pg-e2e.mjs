@@ -77,6 +77,7 @@ function startServer(extraEnv = {}) {
       ...process.env,
       PORT: String(API_PORT),
       DATABASE_URL,
+      SEED_DEMO: '1', // this suite exercises the opt-in demo seed path
       PG_POOL_MAX: '3',
       ALLOWED_ORIGINS: 'https://bynd-track.netlify.app',
       ...extraEnv,
@@ -206,6 +207,39 @@ try {
   const passes = out.split('\n').filter((l) => l.startsWith('PASS')).length;
   check(`repo API suite passes on postgres (${passes} checks)`, code === 0 && fails.length === 0, fails.join(' | '));
   if (fails.length) console.log(out);
+
+  // ── empty start: seeding is opt-in, first signup owns the workspace ──
+  await stopServer(api);
+  await db.exec('truncate users, teams, tasks, projects, reports, notifications, activity_feed, tokens, meta');
+  api = startServer({ SEED_DEMO: '0' });
+  const freshHealth = await waitForHealth();
+  check('no seed by default: a fresh database is empty', freshHealth.users === 0, `users=${freshHealth.users}`);
+
+  let e = await call('/api/auth/login', { method: 'POST', body: { email: 'cofounder-1@startup.com', password: 'demo123' } });
+  check('no demo cofounder exists when seeding is off', e.status === 401 && /No account/i.test(e.data.error || ''), e.data.error || '');
+
+  e = await call('/api/auth/signup', { method: 'POST', body: { name: 'Vinayak Singh', email: 'owner@example.com', password: 'ownerpass123', department: 'Operations', designation: 'Founder' } });
+  check('first signup becomes the workspace owner', e.status === 200 && e.data.user?.role === 'ceo', `role=${e.data.user?.role}`);
+  const ownerToken = e.data.token;
+
+  e = await call('/api/auth/signup', { method: 'POST', body: { name: 'Second Person', email: 'second@example.com', password: 'secondpass123', department: 'Design', designation: 'Designer', role: 'employee' } });
+  check('second signup joins as a normal member', e.status === 200 && e.data.user?.role === 'employee', `role=${e.data.user?.role}`);
+  const secondId = e.data.user?.id;
+
+  e = await call('/api/auth/signup', { method: 'POST', body: { name: 'Second Person', email: 'second@example.com', password: 'secondpass123', department: 'Design', designation: 'Designer' } });
+  check('duplicate signup is rejected with a clear message', e.status === 409 && /already exists/i.test(e.data.error || ''), e.data.error || '');
+
+  e = await call('/api/auth/login', { method: 'POST', body: { email: 'second@example.com', password: 'wrongpass' } });
+  check('wrong password gets its own message', e.status === 401 && /Wrong password/i.test(e.data.error || ''), e.data.error || '');
+
+  e = await call('/api/auth/login', { method: 'POST', body: { email: 'nobody@example.com', password: 'whatever' } });
+  check('unknown email gets its own message', e.status === 401 && /No account/i.test(e.data.error || ''), e.data.error || '');
+
+  e = await call('/api/teams', { method: 'POST', token: ownerToken, body: { name: 'Design', description: 'Design team', leadId: secondId, memberIds: [secondId] } });
+  check('owner can set up the workspace on a fresh database', e.status === 200 && e.data.team?.name === 'Design', e.data.error || '');
+
+  e = await call('/api/auth/login', { method: 'POST', body: { email: 'owner@example.com', password: 'ownerpass123' } });
+  check('real owner login works', e.status === 200 && e.data.user?.role === 'ceo');
 } catch (err) {
   failed = true;
   console.error('harness error:', err);
