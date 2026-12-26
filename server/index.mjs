@@ -299,7 +299,8 @@ route('POST', '/api/tasks', async (req, res, body, user) => {
     description: String(description || 'No description provided.'),
     department, projectId: projectId || undefined,
     assigneeIds: assignees, creatorId: user.id,
-    priority: priority || 'medium', status: 'todo',
+    // Priority is set by cofounders only; everyone else gets the default.
+    priority: user.role === 'ceo' ? (priority || 'medium') : 'medium', status: 'todo',
     startDate: startDate || today(), deadline,
     estimatedHours: Number(estimatedHours) || 8,
     category: category || 'General',
@@ -323,7 +324,9 @@ route('PATCH', '/api/tasks/:id', async (req, res, body, user, _token, params) =>
   const manager = canManageTask(user, task);
   if (!manager && !isAssignee) return send(res, 403, { error: 'You cannot modify this task.' });
 
-  const restricted = ['deadline', 'priority', 'assigneeIds', 'department', 'projectId'];
+  if ('priority' in body && body.priority !== task.priority && user.role !== 'ceo')
+    return send(res, 403, { error: 'Only cofounders can set a task priority.' });
+  const restricted = ['deadline', 'assigneeIds', 'department', 'projectId'];
   for (const key of restricted) {
     if (key in body && !manager) return send(res, 403, { error: `Only cofounders or your team lead can change the ${key === 'assigneeIds' ? 'assignment' : key}.` });
   }

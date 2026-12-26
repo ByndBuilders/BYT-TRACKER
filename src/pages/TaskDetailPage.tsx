@@ -269,7 +269,7 @@ const TaskDetailPage: React.FC = () => {
 
               <div className="flex items-center justify-between">
                 <span className="text-slate-500 flex items-center gap-1.5">Priority</span>
-                {editable ? (
+                {editable && currentUser?.role === 'ceo' ? (
                   <select value={task.priority} onChange={e => changePriority(e.target.value as TaskPriority)} className="border border-slate-200 rounded-lg px-2 py-1 text-xs">
                     <option value="low">Low</option><option value="medium">Medium</option>
                     <option value="high">High</option><option value="urgent">Urgent</option>

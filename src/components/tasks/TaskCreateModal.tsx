@@ -246,18 +246,21 @@ export const TaskCreateModal: React.FC<TaskCreateModalProps> = ({ open, onClose,
           {errors.assignees && <p className="text-xs text-red-600 mt-1">{errors.assignees}</p>}
         </div>
 
-        <div className="grid grid-cols-3 gap-4">
-          <Select
-            label="Priority"
-            value={priority}
-            onChange={e => setPriority(e.target.value as TaskPriority)}
-            options={[
-              { value: 'low', label: 'Low' },
-              { value: 'medium', label: 'Medium' },
-              { value: 'high', label: 'High' },
-              { value: 'urgent', label: 'Urgent' },
-            ]}
-          />
+        <div className={currentUser?.role === 'ceo' ? 'grid grid-cols-3 gap-4' : 'grid grid-cols-2 gap-4'}>
+          {/* Priority belongs to cofounders; everyone else creates at Medium. */}
+          {currentUser?.role === 'ceo' && (
+            <Select
+              label="Priority"
+              value={priority}
+              onChange={e => setPriority(e.target.value as TaskPriority)}
+              options={[
+                { value: 'low', label: 'Low' },
+                { value: 'medium', label: 'Medium' },
+                { value: 'high', label: 'High' },
+                { value: 'urgent', label: 'Urgent' },
+              ]}
+            />
+          )}
           <Input
             label="Start Date"
             type="date"

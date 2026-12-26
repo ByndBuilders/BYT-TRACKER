@@ -139,6 +139,13 @@ try {
   check('a task can be estimated in minutes (0.5 hours)', r.status === 200 && r.data.task?.estimatedHours === 0.5, `est=${r.data.task?.estimatedHours} ${r.data.error || ''}`);
   check('the Review category is accepted', r.data.task?.category === 'Review', `cat=${r.data.task?.category}`);
 
+  // ── priority is cofounder-only ──
+  r = await call(`/api/tasks/${taskId}`, { method: 'PATCH', token: ut, body: { priority: 'urgent' } });
+  check('an employee cannot change a task priority', r.status === 403, `${r.status} ${r.data.error || ''}`);
+
+  r = await call(`/api/tasks/${taskId}`, { method: 'PATCH', token: ct, body: { priority: 'urgent' } });
+  check('a cofounder can change a task priority', r.status === 200 && r.data.task?.priority === 'urgent', `${r.data.error || ''} pri=${r.data.task?.priority}`);
+
   // ── shared state: the employee's own session sees the task ──
   r = await call('/api/bootstrap', { token: ut });
   check('second client sees the task the first client created', (r.data.tasks || []).some((t) => t.id === taskId));
@@ -279,12 +286,17 @@ try {
   // ── a department that does not exist yet is created from the employee form ──
   e = await call('/api/users', { method: 'POST', token: ownerToken, body: { name: 'Meera Iyer', email: 'meera@example.com', designation: 'Marketing Lead', department: 'Marketing', role: 'team_lead', password: 'meerapass1' } });
   const newDeptTeam = (e.data.snapshot?.teams || []).find(t => t.name === 'Marketing');
+  const meeraId = e.data.user?.id;
   check('naming a new department creates its workspace', e.status === 200 && !!newDeptTeam, e.data.error || '');
   check('the person joins the new department', !!newDeptTeam && newDeptTeam.memberIds.includes(e.data.user?.id) && e.data.user?.department === 'Marketing', `dept=${e.data.user?.department}`);
   check('a team lead added into a leadless department becomes its lead', newDeptTeam?.leadId === e.data.user?.id, `lead=${newDeptTeam?.leadId}`);
 
-  e = await call('/api/users', { method: 'POST', token: ownerToken, body: { name: 'Second Marketing', email: 'meera2@example.com', designation: 'Designer', department: 'Marketing', password: 'meerapass2' } });
-  const marketingTeams = (e.data.snapshot?.teams || []).filter(t => t.name === 'Marketing');
+  e = await call('/api/auth/login', { method: 'POST', body: { email: 'meera@example.com', password: 'meerapass1' } });
+  const leadToken = e.data.token;
+  e = await call('/api/tasks', { method: 'POST', token: leadToken, body: { title: 'Lead task', department: 'Marketing', assigneeIds: [meeraId], deadline: '2027-01-30', priority: 'urgent' } });
+  check('a team lead creating a task gets the default priority', e.status === 200 && e.data.task?.priority === 'medium', `pri=${e.data.task?.priority} ${e.data.error || ''}`);
+
+  e = await call('/api/users', { method: 'POST', token: ownerToken, body: { name: 'Second Marketing', email: 'meera2@example.com', designation: 'Designer', department: 'Marketing', password: 'meerapass2' } });  const marketingTeams = (e.data.snapshot?.teams || []).filter(t => t.name === 'Marketing');
   check('an existing department is reused, not duplicated', e.status === 200 && marketingTeams.length === 1 && marketingTeams[0]?.memberIds?.length === 2, `count=${marketingTeams.length} members=${marketingTeams[0]?.memberIds?.length}`);
 
   e = await call('/api/auth/login', { method: 'POST', body: { email: 'second@example.com', password: 'secondpass123' } });
