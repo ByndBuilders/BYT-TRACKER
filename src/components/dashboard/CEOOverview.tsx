@@ -207,7 +207,7 @@ export const CEOOverview: React.FC = () => {
             </select>
           </div>
           <button onClick={() => setCreateOpen(true)} className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition-colors shadow-sm">
-            <Zap size={15} /> Quick Add
+            <Zap size={15} /> New
           </button>
         </div>
       </div>
