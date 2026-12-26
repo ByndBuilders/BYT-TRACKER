@@ -238,6 +238,25 @@ try {
   e = await call('/api/teams', { method: 'POST', token: ownerToken, body: { name: 'Design', description: 'Design team', leadId: secondId, memberIds: [secondId] } });
   check('owner can set up the workspace on a fresh database', e.status === 200 && e.data.team?.name === 'Design', e.data.error || '');
 
+  // ── owner creates an account with a password they choose ──
+  const newAccount = { name: 'Riya Kapoor', email: 'riya@example.com', designation: 'Cofounder', department: 'Operations', role: 'ceo', password: 'cofounderpass1' };
+  e = await call('/api/users', { method: 'POST', token: ownerToken, body: newAccount });
+  check('owner creates an account with a set password', e.status === 200 && e.data.user?.role === 'ceo', e.data.error || '');
+
+  e = await call('/api/auth/login', { method: 'POST', body: { email: newAccount.email, password: newAccount.password } });
+  check('the new account signs in immediately with that password', e.status === 200 && e.data.user?.role === 'ceo', e.data.error || '');
+
+  e = await call('/api/users', { method: 'POST', token: ownerToken, body: newAccount });
+  check('same email twice is refused with a clear message', e.status === 409 && /already exists/i.test(e.data.error || ''), e.data.error || '');
+
+  e = await call('/api/users', { method: 'POST', token: ownerToken, body: { ...newAccount, email: 'short@example.com', password: 'short' } });
+  check('a password under 6 characters is refused clearly', e.status === 400 && /at least 6 characters/i.test(e.data.error || ''), e.data.error || '');
+
+  e = await call('/api/auth/login', { method: 'POST', body: { email: 'second@example.com', password: 'secondpass123' } });
+  const memberToken = e.data.token;
+  e = await call('/api/users', { method: 'POST', token: memberToken, body: { ...newAccount, email: 'sneaky@example.com' } });
+  check('a non-owner cannot create accounts', e.status === 403, e.data.error || '');
+
   e = await call('/api/auth/login', { method: 'POST', body: { email: 'owner@example.com', password: 'ownerpass123' } });
   check('real owner login works', e.status === 200 && e.data.user?.role === 'ceo');
 } catch (err) {

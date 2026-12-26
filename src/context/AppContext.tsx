@@ -31,6 +31,8 @@ export interface TeamInput {
 export interface UserInput {
   name: string; email: string; designation: string; department: string;
   role?: 'employee' | 'team_lead' | 'ceo'; managerId?: string; joinDate?: string;
+  /** Set by an owner when creating the account; the person signs in with it. */
+  password?: string;
 }
 
 interface AppContextValue {
@@ -191,8 +193,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // ── users ──
   const createUser = useCallback(async (input: UserInput) => {
-    try { const res = await mutate('/api/users', 'POST', input); return res?.user ?? null; }
-    catch { return null; }
+    // Let the server's message reach the caller (duplicate email, weak password, ...)
+    const res = await mutate('/api/users', 'POST', input);
+    return res?.user ?? null;
   }, [mutate]);
 
   const updateUser = useCallback(async (id: string, patch: Partial<User>) => {

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Users, UserPlus, Search, Pencil, ShieldOff } from 'lucide-react';
+import { Users, UserPlus, Search, Pencil, ShieldOff, Eye, EyeOff, KeyRound } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useApp } from '../context/AppContext';
 import { visibleUsers } from '../utils/permissions';
@@ -30,6 +30,9 @@ const EmployeeFormModal: React.FC<{
   const [role, setRole] = useState<UserRole>(editing?.role || 'employee');
   const [managerId, setManagerId] = useState(editing?.managerId || '');
   const [joinDate, setJoinDate] = useState(editing?.joinDate || new Date().toISOString().split('T')[0]);
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [formError, setFormError] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   if (!currentUser || currentUser.role !== 'ceo') return null;
@@ -38,30 +41,48 @@ const EmployeeFormModal: React.FC<{
     ? teams.map(t => ({ value: t.name, label: t.name }))
     : [{ value: 'General', label: 'General (no team workspaces yet)' }];
 
+  const generatePassword = () => {
+    const alphabet = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const bytes = new Uint8Array(12);
+    crypto.getRandomValues(bytes);
+    setPassword(Array.from(bytes).map(b => alphabet[b % alphabet.length]).join(''));
+    setShowPassword(true);
+    setErrors(prev => ({ ...prev, password: '' }));
+  };
+
   const submit = async () => {
     const errs: Record<string, string> = {};
     if (!name.trim()) errs.name = 'Name is required';
     if (!email.trim() || !/^\S+@\S+\.\S+$/.test(email)) errs.email = 'Valid email is required';
     if (!designation.trim()) errs.designation = 'Designation is required';
+    if (!editing && password.length < 6) errs.password = 'Use at least 6 characters';
     setErrors(errs);
+    setFormError('');
     if (Object.keys(errs).length) return;
 
     if (editing) {
-      const updated = await updateUser(editing.id, {
+      await updateUser(editing.id, {
         name: name.trim(), email: email.trim().toLowerCase(), department,
         designation: designation.trim(), role, managerId: managerId || undefined, joinDate,
       });
       toast('Employee updated', `${name.trim()}'s profile was saved.`);
     } else {
-      const created = await createUser({
-        name: name.trim(), email: email.trim(), designation: designation.trim(),
-        department, role, managerId: managerId || undefined, joinDate,
-      });
-      if (!created) {
-        toast('Employee not added', 'The server rejected the request — the email may already be in use.', 'notification');
+      let created = null;
+      try {
+        created = await createUser({
+          name: name.trim(), email: email.trim(), designation: designation.trim(),
+          department, role, managerId: managerId || undefined, joinDate,
+          password,
+        });
+      } catch (err: any) {
+        setFormError(err?.message || 'The account could not be created.');
         return;
       }
-      toast('Employee added', `${created.name} can sign in with password demo123.`);
+      if (!created) {
+        setFormError('The account could not be created.');
+        return;
+      }
+      toast('Account created', `${created.name} can sign in now with the email and password you set.`);
     }
     onClose();
   };
@@ -75,6 +96,11 @@ const EmployeeFormModal: React.FC<{
     <Modal open={open} onClose={onClose} title={editing ? `Edit ${editing.name}` : 'Add Employee'} size="lg"
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={submit}>{editing ? 'Save changes' : 'Add employee'}</Button></>}>
       <div className="space-y-4">
+        {formError && (
+          <div className="flex items-start gap-2 px-3.5 py-2.5 bg-red-50 border border-red-100 rounded-lg text-sm text-red-700">
+            <span>{formError}</span>
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-4">
           <Input label="Full name *" value={name} onChange={e => setName(e.target.value)} error={errors.name} placeholder="e.g., Aman Verma" />
           <Input label="Email *" type="email" value={email} onChange={e => setEmail(e.target.value)} error={errors.email} placeholder="aman@startup.com" />
@@ -87,15 +113,35 @@ const EmployeeFormModal: React.FC<{
           <Select label="Role" value={role} onChange={e => setRole(e.target.value as UserRole)} options={[
             { value: 'employee', label: 'Team Member' },
             { value: 'team_lead', label: 'Team Lead' },
-            { value: 'ceo', label: 'Super Admin (CEO)' },
+            { value: 'ceo', label: 'Cofounder (full access)' },
           ]} />
           <Select label="Manager" value={managerId} onChange={e => setManagerId(e.target.value)} options={managerOptions} />
           <Input label="Joining date" type="date" value={joinDate} onChange={e => setJoinDate(e.target.value)} />
         </div>
         {!editing && (
-          <p className="text-xs text-slate-400 bg-slate-50 border border-slate-100 rounded-lg px-3 py-2.5">
-            Prototype: the new account's password will be <code className="font-mono bg-slate-100 px-1 rounded">demo123</code>. In production, accounts would use secure individual authentication with emailed invitations.
-          </p>
+          <div>
+            <label className="text-sm font-medium text-slate-700">Password *</label>
+            <div className="flex gap-2 mt-1">
+              <div className="relative flex-1">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={e => setPassword(e.target.value)}
+                  placeholder="At least 6 characters"
+                  className={cn('w-full border rounded-lg pl-3 pr-10 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500',
+                    errors.password ? 'border-red-300' : 'border-slate-200')}
+                />
+                <button type="button" onClick={() => setShowPassword(v => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
+                  {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </div>
+              <Button type="button" variant="secondary" onClick={generatePassword} icon={<KeyRound size={14} />}>Generate</Button>
+            </div>
+            {errors.password && <p className="text-xs text-red-600 mt-1">{errors.password}</p>}
+            <p className="text-xs text-slate-400 mt-1.5">
+              They sign in with this email and password straight away — copy it before you close this. Only cofounders see this form.
+            </p>
+          </div>
         )}
       </div>
     </Modal>

@@ -559,12 +559,15 @@ route('DELETE', '/api/teams/:id', async (req, res, _body, user, _token, params) 
 // ─── Users (directory management) ──────────────────────────────────────────────
 route('POST', '/api/users', async (req, res, body, user) => {
   if (!user) return send(res, 401, { error: 'Not signed in.' });
-  if (user.role !== 'ceo') return send(res, 403, { error: 'Only cofounders can add employees.' });
-  const { name, email, designation, department, role, managerId, joinDate } = body;
+  if (user.role !== 'ceo') return send(res, 403, { error: 'Only cofounders can create accounts.' });
+  const { name, email, designation, department, role, managerId, joinDate, password } = body;
   if (!name || !email || !designation || !department) return send(res, 400, { error: 'Name, email, designation and department are required.' });
+  if (!/^\S+@\S+\.\S+$/.test(String(email))) return send(res, 400, { error: 'Please enter a valid email address.' });
+  if (!password || String(password).length < 6)
+    return send(res, 400, { error: 'Set a password of at least 6 characters — the person signs in with it straight away.' });
   if (db.users.some(u => u.email.toLowerCase() === String(email).toLowerCase()))
-    return send(res, 409, { error: 'An account with this email already exists.' });
-  const { salt, hash } = hashPassword('demo123');
+    return send(res, 409, { error: 'An account with this email already exists. Use a different email, or have them sign in instead.' });
+  const { salt, hash } = hashPassword(String(password));
   const team = findTeamByName(department);
   const newUser = {
     id: uid('u'), name: String(name).trim(), email: String(email).trim().toLowerCase(),
@@ -576,7 +579,7 @@ route('POST', '/api/users', async (req, res, body, user) => {
   db.users.push(newUser);
   if (team && !team.memberIds.includes(newUser.id)) team.memberIds.push(newUser.id);
   notify(newUser.id, 'added_to_project', 'Welcome to bynd-tracker',
-    `${user.name} created your account. Sign in with your email and password demo123.`);
+    `${user.name} created your account. Sign in with your email and the password they gave you.`);
   activity(user.id, 'general', `${user.name} added ${newUser.name} to the organization`, newUser.id);
   await persist(); broadcastSnapshot();
   send(res, 200, { user: sanitizeUser(newUser), snapshot: snapshotFor(user.id) });
