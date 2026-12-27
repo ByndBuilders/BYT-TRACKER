@@ -60,6 +60,8 @@ interface AppContextValue {
   addTaskComment: (id: string, content: string) => Promise<void>;
   // projects
   createProject: (input: ProjectInput) => Promise<Project | null>;
+  /** Add several unassigned tasks to a project in one go. */
+  addProjectTasks: (projectId: string, titles: string[]) => Promise<Task[]>;
   updateProject: (id: string, patch: Partial<Project>) => Promise<void>;
   addProjectDiscussion: (id: string, content: string) => Promise<void>;
   // reports
@@ -162,6 +164,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     catch { return null; }
   }, [mutate]);
 
+  const addProjectTasks = useCallback(async (projectId: string, titles: string[]) => {
+    try { const res = await mutate(`/api/projects/${projectId}/tasks`, 'POST', { titles }); return res?.tasks ?? []; }
+    catch { return []; }
+  }, [mutate]);
+
   const updateProject = useCallback(async (id: string, patch: Partial<Project>) => {
     try { await mutate(`/api/projects/${id}`, 'PATCH', patch); } catch {}
   }, [mutate]);
@@ -228,7 +235,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     hydrate, applySnapshot, clearLocal, setConnected,
     getNotificationsForUser, markNotificationRead, markAllNotificationsRead,
     createTask, updateTask, addTaskComment,
-    createProject, updateProject, addProjectDiscussion,
+    createProject, addProjectTasks, updateProject, addProjectDiscussion,
     submitReport, resubmitReport, reviewReport,
     createTeam, updateTeam, deleteTeam,
     createUser, updateUser, resetPassword,

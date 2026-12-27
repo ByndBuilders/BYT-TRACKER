@@ -205,7 +205,8 @@ export function localApiCall(path: string, method: string, body: any, token: str
     if (user.role === 'team_lead' && department !== user.department)
       return { status: 403, data: { error: 'Team leads can only create tasks for their own department.' } };
     const assignees: string[] = Array.isArray(assigneeIds) ? assigneeIds.filter((id: string) => db.users.find(u => u.id === id)) : [];
-    if (!assignees.length) return { status: 400, data: { error: 'Assign at least one person.' } };
+    // A task inside a project can start unassigned; one with no project still needs someone.
+    if (!assignees.length && !projectId) return { status: 400, data: { error: 'Assign at least one person.' } };
     const task: Task = {
       id: uid('task'), title: String(title).trim(),
       description: String(description || 'No description provided.'),
@@ -239,6 +240,7 @@ export function localApiCall(path: string, method: string, body: any, token: str
       if (key in body && !canManage) return { status: 403, data: { error: `Only cofounders or your team lead can change the ${key}.` } };
     }
     const before = { status: task.status };
+    const beforeAssignees = [...task.assigneeIds];
     ['title', 'description', 'status', 'priority', 'deadline', 'startDate', 'estimatedHours', 'category', 'referenceLinks', 'attachments', 'instructions', 'assigneeIds', 'projectId'].forEach(k => { if (k in body) (task as any)[k] = body[k]; });
     task.updatedAt = now();
     if (body.status && body.status !== before.status) {
@@ -246,6 +248,15 @@ export function localApiCall(path: string, method: string, body: any, token: str
       task.assigneeIds.forEach((id: string) => {
         if (id !== user.id) notify(db, id, body.status === 'completed' ? 'task_completed' : 'task_assigned', body.status === 'completed' ? 'Task completed' : 'Status changed', `${user.name} moved "${task.title}" to ${body.status.replace(/_/g, ' ')}.`, { id: task.id, type: 'task' });
       });
+    }
+    if ('assigneeIds' in body) {
+      const added = task.assigneeIds.filter((id: string) => !beforeAssignees.includes(id));
+      if (added.length) {
+        activity(db, user.id, 'task_update', `${user.name} assigned "${task.title}"`, task.id);
+        added.forEach((id: string) => {
+          if (id !== user.id) notify(db, id, 'task_assigned', 'Task assigned to you', `${user.name} assigned you "${task.title}". Deadline: ${task.deadline}.`, { id: task.id, type: 'task' });
+        });
+      }
     }
     if ('deadline' in body) {
       task.assigneeIds.forEach((id: string) => {
@@ -293,6 +304,42 @@ export function localApiCall(path: string, method: string, body: any, token: str
     project.memberIds.forEach((id: string) => { if (id !== user.id) notify(db, id, 'added_to_project', 'Added to project', `You were added to "${project.title}".`, { id: project.id, type: 'project' }); });
     save(db);
     return { status: 200, data: { project, snapshot: snapshotFor(db, user.id) } };
+  }
+
+  // ── project tasks POST (bulk, unassigned) ──
+  const projTasksMatch = path.match(/^\/api\/projects\/([^/]+)\/tasks$/);
+  if (projTasksMatch && method === 'POST') {
+    if (!user) return { status: 401, data: { error: 'Not signed in.' } };
+    if (user.role === 'employee') return { status: 403, data: { error: 'Only cofounders and team leads can create tasks.' } };
+    const project = db.projects.find(p => p.id === projTasksMatch[1]);
+    if (!project) return { status: 404, data: { error: 'Project not found.' } };
+    if (!project.memberIds.includes(user.id) && user.role !== 'ceo')
+      return { status: 403, data: { error: 'You are not a member of this project.' } };
+    const titles = (Array.isArray(body.titles) ? body.titles : [])
+      .map((t: string) => String(t || '').trim()).filter(Boolean);
+    if (!titles.length) return { status: 400, data: { error: 'Add at least one task title.' } };
+    if (titles.length > 40) return { status: 400, data: { error: 'Add 40 tasks at a time at most.' } };
+    const department = user.role === 'team_lead' && project.departmentIds.includes(user.department)
+      ? user.department
+      : (project.departmentIds[0] || user.department);
+    const deadline = body.deadline || project.deadline;
+    const created: Task[] = titles.map((title: string) => ({
+      id: uid('task'), title, description: 'No description provided.',
+      department, projectId: project.id, assigneeIds: [], creatorId: user.id,
+      priority: 'medium' as const, status: 'todo' as const,
+      startDate: today(), deadline,
+      estimatedHours: 8, category: 'General',
+      referenceLinks: [], attachments: [], comments: [],
+      createdAt: now(), updatedAt: now(),
+    }));
+    [...created].reverse().forEach(t => {
+      db.tasks.unshift(t);
+      if (!project.taskIds.includes(t.id)) project.taskIds.push(t.id);
+    });
+    activity(db, user.id, 'task_update',
+      `${user.name} added ${created.length} task${created.length === 1 ? '' : 's'} to "${project.title}"`, project.id);
+    save(db);
+    return { status: 200, data: { tasks: created, snapshot: snapshotFor(db, user.id) } };
   }
 
   // ── projects PATCH ──

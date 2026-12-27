@@ -293,7 +293,9 @@ route('POST', '/api/tasks', async (req, res, body, user) => {
   if (user.role === 'team_lead' && department !== user.department)
     return send(res, 403, { error: 'Team leads can only create tasks for their own department.' });
   const assignees = Array.isArray(assigneeIds) ? assigneeIds.filter(id => findUser(id)) : [];
-  if (!assignees.length) return send(res, 400, { error: 'Assign at least one person or the whole team.' });
+  // A task added inside a project can start unassigned: the work is known before the
+  // person is. A task with no project still has to name someone.
+  if (!assignees.length && !projectId) return send(res, 400, { error: 'Assign at least one person or the whole team.' });
   const task = {
     id: uid('task'), title: String(title).trim(),
     description: String(description || 'No description provided.'),
@@ -334,6 +336,7 @@ route('PATCH', '/api/tasks/:id', async (req, res, body, user, _token, params) =>
     if (key in body && !manager) return send(res, 403, { error: `Only cofounders or your team lead can change the ${key === 'assigneeIds' ? 'assignment' : key}.` });
   }
   const before = { status: task.status, priority: task.priority, deadline: task.deadline };
+  const beforeAssignees = [...task.assigneeIds];
   ['title', 'description', 'status', 'priority', 'deadline', 'startDate', 'estimatedHours',
    'category', 'referenceLinks', 'attachments', 'instructions', 'assigneeIds', 'projectId'].forEach(k => {
     if (k in body) task[k] = body[k];
@@ -354,6 +357,14 @@ route('PATCH', '/api/tasks/:id', async (req, res, body, user, _token, params) =>
       notify(cf.id, 'task_update', 'Task ready to close',
         `${user.name} marked "${task.title}" complete. It is waiting for a cofounder to close it.`,
         { id: task.id, type: 'task' }));
+  }
+  if ('assigneeIds' in body) {
+    const added = task.assigneeIds.filter(id => !beforeAssignees.includes(id));
+    if (added.length) {
+      activity(user.id, 'task_update', `${user.name} assigned "${task.title}"`, task.id);
+      added.forEach(id => id !== user.id && notify(id, 'task_assigned', 'Task assigned to you',
+        `${user.name} assigned you "${task.title}". Deadline: ${task.deadline}.`, { id: task.id, type: 'task' }));
+    }
   }
   if ('priority' in body && body.priority !== before.priority) {
     activity(user.id, 'deadline', `${user.name} set "${task.title}" priority to ${body.priority}`, task.id);
@@ -426,6 +437,46 @@ route('PATCH', '/api/projects/:id', async (req, res, body, user, _token, params)
   if (Array.isArray(body.departmentIds)) project.isCrossTeam = body.departmentIds.length > 1;
   await persist(); broadcastSnapshot();
   send(res, 200, { project, snapshot: snapshotFor(user.id) });
+});
+
+// Add several tasks to a project in one go, unassigned, so a project can be planned
+// out up front and the people assigned as work starts.
+route('POST', '/api/projects/:id/tasks', async (req, res, body, user, _token, params) => {
+  if (!user) return send(res, 401, { error: 'Not signed in.' });
+  if (user.role === 'employee') return send(res, 403, { error: 'Only cofounders and team leads can create tasks.' });
+  const project = db.projects.find(p => p.id === params.id);
+  if (!project) return send(res, 404, { error: 'Project not found.' });
+  if (!project.memberIds.includes(user.id) && user.role !== 'ceo')
+    return send(res, 403, { error: 'You are not a member of this project.' });
+  const titles = (Array.isArray(body.titles) ? body.titles : [])
+    .map(t => String(t || '').trim()).filter(Boolean);
+  if (!titles.length) return send(res, 400, { error: 'Add at least one task title.' });
+  if (titles.length > 40) return send(res, 400, { error: 'Add 40 tasks at a time at most.' });
+  // The task belongs to the project's own department; a lead creating from their own
+  // department keeps theirs so they can still manage what they made.
+  const department = user.role === 'team_lead' && project.departmentIds.includes(user.department)
+    ? user.department
+    : (project.departmentIds[0] || user.department);
+  const deadline = body.deadline || project.deadline;
+  const created = titles.map(title => ({
+    id: uid('task'), title, description: 'No description provided.',
+    department, projectId: project.id, assigneeIds: [], creatorId: user.id,
+    priority: 'medium', status: 'todo',
+    startDate: today(), deadline,
+    estimatedHours: 8, category: 'General',
+    referenceLinks: [], attachments: [], comments: [],
+    createdAt: now(), updatedAt: now(),
+  }));
+  // Newest first is how every other list in the app works, so they are unshifted in
+  // reverse: the tasks then read in the order they were typed in the form.
+  [...created].reverse().forEach(t => {
+    db.tasks.unshift(t);
+    if (!project.taskIds.includes(t.id)) project.taskIds.push(t.id);
+  });
+  activity(user.id, 'task_update',
+    `${user.name} added ${created.length} task${created.length === 1 ? '' : 's'} to "${project.title}"`, project.id);
+  await persist(); broadcastSnapshot();
+  send(res, 200, { tasks: created, snapshot: snapshotFor(user.id) });
 });
 
 route('POST', '/api/projects/:id/discussions', async (req, res, body, user, _token, params) => {

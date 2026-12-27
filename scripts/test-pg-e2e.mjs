@@ -193,6 +193,32 @@ try {
   await ssePromise;
   check('SSE pushed hello + snapshot to the connected employee', sseEvents.includes('hello') && sseEvents.includes('snapshot'), sseEvents.join(','));
 
+  // ── tasks added up front, assigned later ──
+  r = await call(`/api/projects/${projectId}/tasks`, { method: 'POST', token: ct, body: { titles: ['Research on company', 'UI design', 'Wireframing', 'Testing'] } });
+  check('a cofounder can add several tasks to a project at once', r.status === 200 && (r.data.tasks || []).length === 4, `${r.status} ${r.data.error || ''}`);
+  const plannedIds = (r.data.tasks || []).map((t) => t.id);
+  check('those tasks start unassigned, in the project, due with it', (r.data.tasks || []).every((t) => t.assigneeIds.length === 0 && t.projectId === projectId && t.deadline === '2027-02-01'), JSON.stringify((r.data.tasks || [])[0] || {}));
+  check('they take the project department', (r.data.tasks || []).every((t) => t.department === 'Development'));
+
+  // The earlier account was promoted to team lead when the team was created, so this needs
+  // a plain employee: a second signup joins as one.
+  r = await call('/api/auth/signup', { method: 'POST', body: { name: 'Rohit Shah', email: `rohit.${Date.now()}@startup.com`, password: 'secret123', department: 'Development', designation: 'QA Engineer', role: 'employee' } });
+  const plainEmployeeToken = r.data.token;
+  r = await call(`/api/projects/${projectId}/tasks`, { method: 'POST', token: plainEmployeeToken, body: { titles: ['Nope'] } });
+  check('an employee cannot add project tasks', r.status === 403, `${r.status} ${r.data.error || ''}`);
+
+  r = await call('/api/tasks', { method: 'POST', token: ct, body: { title: 'Unassigned but in a project', department: 'Development', projectId, deadline: '2027-02-20' } });
+  check('a task in a project may be created with nobody on it', r.status === 200 && r.data.task?.assigneeIds.length === 0, `${r.status} ${r.data.error || ''}`);
+  const unassignedId = r.data.task?.id;
+
+  r = await call('/api/tasks', { method: 'POST', token: ct, body: { title: 'No project, no person', department: 'Development', deadline: '2027-02-20' } });
+  check('a task with no project still needs someone on it', r.status === 400, `${r.status} ${r.data.error || ''}`);
+
+  r = await call(`/api/tasks/${unassignedId}`, { method: 'PATCH', token: ct, body: { assigneeIds: [uid] } });
+  check('the task can be assigned afterwards', r.status === 200 && r.data.task?.assigneeIds.includes(uid), `${r.status} ${r.data.error || ''}`);
+  r = await call('/api/bootstrap', { token: ut });
+  check('the person assigned later is told about it', (r.data.notifications || []).some((n) => n.title === 'Task assigned to you'));
+
   // ── C-suite designations drive the Employees chart ──
   r = await call('/api/users', { method: 'POST', token: ct, body: { name: 'Meera Rao', email: 'meera.cto@bynd.dev', designation: 'CTO', role: 'ceo', password: 'secret123' } });
   check('a cofounder can be added with a C-suite designation', r.status === 200 && r.data.user?.designation === 'CTO' && r.data.user?.role === 'ceo', `${r.status} ${r.data.error || ''}`);

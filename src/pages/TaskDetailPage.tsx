@@ -43,6 +43,18 @@ const TaskDetailPage: React.FC = () => {
 
   const creator = users.find(u => u.id === task.creatorId);
   const assignees = task.assigneeIds.map(id => users.find(u => u.id === id)).filter(Boolean);
+  // Who can be put on this task: the project's people when it belongs to a project,
+  // otherwise the task's own department.
+  const assignablePeople: any[] = task.projectId
+    ? ((projects.find(p => p.id === task.projectId)?.memberIds || []).map(id => users.find(u => u.id === id)).filter(Boolean) as any[])
+    : users.filter(u => u.department === task.department && u.active);
+
+  const toggleAssignee = (id: string) => {
+    const next = task.assigneeIds.includes(id)
+      ? task.assigneeIds.filter(x => x !== id)
+      : [...task.assigneeIds, id];
+    updateTask(task.id, { assigneeIds: next });
+  };
   const project = projects.find(p => p.id === task.projectId);
   const relatedReports = reports.filter(r => r.taskIds.includes(task.id) && !r.isDraft);
   const editable = canEditTask(currentUser, task);
@@ -242,6 +254,7 @@ const TaskDetailPage: React.FC = () => {
               <div className="flex items-start justify-between gap-2">
                 <span className="text-slate-500 flex items-center gap-1.5"><User size={14} /> Assignees</span>
                 <div className="flex flex-wrap gap-1.5 justify-end">
+                  {assignees.length === 0 && <span className="text-xs font-medium text-amber-600">Unassigned</span>}
                   {assignees.map(u => (
                     <span key={u!.id} className="flex items-center gap-1.5">
                       <Avatar initials={u!.avatar} size="xs" name={u!.name} />
@@ -250,6 +263,28 @@ const TaskDetailPage: React.FC = () => {
                   ))}
                 </div>
               </div>
+              {editable && (
+                <div>
+                  <p className="text-xs text-slate-400 mb-1.5">Click a name to put them on this task, click again to take them off.</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {assignablePeople.length === 0 && <span className="text-xs text-slate-400">Nobody to assign here yet.</span>}
+                    {assignablePeople.map(u => {
+                      const on = task.assigneeIds.includes(u.id);
+                      return (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => toggleAssignee(u.id)}
+                          className={cn('px-2.5 py-1 rounded-full text-xs font-medium border transition-colors',
+                            on ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200 hover:border-indigo-300')}
+                        >
+                          {u.name.split(' ')[0]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               <div className="flex items-center justify-between">
                 <span className="text-slate-500 flex items-center gap-1.5"><Calendar size={14} /> Start date</span>
                 <span className="text-slate-700 font-medium">{formatDate(task.startDate)}</span>

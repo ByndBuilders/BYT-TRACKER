@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { FolderKanban, Plus, Share2, Users } from 'lucide-react';
+import { FolderKanban, Plus, Share2, Users, ListTodo, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useApp } from '../context/AppContext';
 import { visibleProjects } from '../utils/permissions';
@@ -14,7 +14,7 @@ import { formatDate, cn } from '../utils/helpers';
 
 const ProjectCreateModal: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
   const { currentUser } = useAuth();
-  const { teams, createProject } = useApp();
+  const { teams, createProject, addProjectTasks } = useApp();
   const { toast } = useToast();
   const navigate = useNavigate();
 
@@ -22,9 +22,19 @@ const ProjectCreateModal: React.FC<{ open: boolean; onClose: () => void }> = ({ 
   const [description, setDescription] = useState('');
   const [departments, setDepartments] = useState<string[]>([]);
   const [deadline, setDeadline] = useState('');
+  const [taskTitles, setTaskTitles] = useState<string[]>([]);
+  const [taskDraft, setTaskDraft] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   if (!currentUser || currentUser.role !== 'ceo') return null;
+
+  // Task titles can be typed one at a time or pasted as a list, one per line or comma separated.
+  const addTitles = (raw: string) => {
+    const parts = raw.split(/[\n,]/).map(t => t.trim()).filter(Boolean);
+    if (!parts.length) return;
+    setTaskTitles(prev => [...prev, ...parts.filter(p => !prev.some(x => x.toLowerCase() === p.toLowerCase()))]);
+    setTaskDraft('');
+  };
 
   const submit = async () => {
     const errs: Record<string, string> = {};
@@ -44,7 +54,16 @@ const ProjectCreateModal: React.FC<{ open: boolean; onClose: () => void }> = ({ 
       toast('Project not created', 'The server rejected the request. Check the required fields.', 'notification');
       return;
     }
-    toast('Project created', `"${created.title}" is live and participating teams were notified in realtime.`);
+    let addedTasks = 0;
+    if (taskTitles.length) {
+      const made = await addProjectTasks(created.id, taskTitles);
+      addedTasks = made.length;
+    }
+    toast('Project created', addedTasks
+      ? `"${created.title}" is live with ${addedTasks} task${addedTasks === 1 ? '' : 's'} waiting to be assigned.`
+      : `"${created.title}" is live and participating teams were notified in realtime.`);
+    setTaskTitles([]);
+    setTaskDraft('');
     onClose();
     navigate(`/projects/${created.id}`);
   };
@@ -77,6 +96,40 @@ const ProjectCreateModal: React.FC<{ open: boolean; onClose: () => void }> = ({ 
           {errors.departments && <p className="text-xs text-red-600 mt-1">{errors.departments}</p>}
         </div>
         <Input label="Project Deadline *" type="date" value={deadline} onChange={e => setDeadline(e.target.value)} error={errors.deadline} />
+
+        {/* Tasks the project starts with: the work is known before the people are. */}
+        <div>
+          <label className="text-sm font-medium text-slate-700 flex items-center gap-1.5"><ListTodo size={14} /> Tasks to start with <span className="text-slate-400 font-normal">(optional)</span></label>
+          <p className="text-xs text-slate-400 mb-2">
+            Add the work you already know — research, UI, frontend, testing. They are created unassigned, due with the project, and you assign people from the project page whenever you are ready.
+          </p>
+          <div className="flex gap-2">
+            <input
+              value={taskDraft}
+              onChange={e => setTaskDraft(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') { e.preventDefault(); addTitles(taskDraft); }
+                if (e.key === 'Backspace' && !taskDraft && taskTitles.length) setTaskTitles(prev => prev.slice(0, -1));
+              }}
+              placeholder="e.g., Research on company — Enter to add, or paste a list"
+              className="flex-1 border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <Button type="button" variant="secondary" onClick={() => addTitles(taskDraft)} disabled={!taskDraft.trim()}>Add</Button>
+          </div>
+          {taskTitles.length > 0 && (
+            <div className="flex flex-wrap gap-2 mt-2">
+              {taskTitles.map(t => (
+                <span key={t} className="flex items-center gap-1.5 pl-3 pr-2 py-1 bg-slate-100 text-slate-700 rounded-full text-xs font-medium">
+                  {t}
+                  <button type="button" onClick={() => setTaskTitles(prev => prev.filter(x => x !== t))} className="text-slate-400 hover:text-red-500">
+                    <X size={12} />
+                  </button>
+                </span>
+              ))}
+              <span className="text-xs text-slate-400 self-center">{taskTitles.length} task{taskTitles.length === 1 ? '' : 's'}, unassigned</span>
+            </div>
+          )}
+        </div>
       </div>
     </Modal>
   );

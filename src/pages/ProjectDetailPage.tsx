@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   ArrowLeft, Share2, Users, Calendar, CheckCircle2, Circle, MessageSquare,
-  Send, ShieldOff, Flag, Activity, ListTodo
+  Send, ShieldOff, Flag, Activity, ListTodo, Plus, X
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useApp } from '../context/AppContext';
@@ -11,16 +11,21 @@ import { Card, CardHeader } from '../components/ui/Card';
 import { Avatar } from '../components/ui/Avatar';
 import { Tabs } from '../components/ui/Tabs';
 import { StatusBadge, PriorityBadge } from '../components/tasks/TaskBits';
+import { AssigneePicker } from '../components/tasks/AssigneePicker';
+import { Modal } from '../components/ui/Modal';
+import { Button } from '../components/ui/Button';
 import { formatDate, timeAgo, cn, daysUntil } from '../utils/helpers';
+import type { Task, User } from '../types';
 
 const ProjectDetailPage: React.FC = () => {
   const { projectId } = useParams<{ projectId: string }>();
   const { currentUser } = useAuth();
-  const { projects, tasks, users, reports, updateProject, addProjectDiscussion, activityFeed } = useApp();
+  const { projects, tasks, users, reports, updateProject, addProjectDiscussion, activityFeed, addProjectTasks } = useApp();
   const navigate = useNavigate();
 
   const [tab, setTab] = useState('overview');
   const [message, setMessage] = useState('');
+  const [addTasksOpen, setAddTasksOpen] = useState(false);
 
   if (!currentUser) return null;
 
@@ -53,6 +58,9 @@ const ProjectDetailPage: React.FC = () => {
   const projectActivity = activityFeed.filter(a => a.relatedId === project.id);
 
   const members = project.memberIds.map(id => users.find(u => u.id === id)).filter(Boolean);
+  const canAddTasks = currentUser.role !== 'employee';
+  // Whoever can change a task's assignment: a cofounder anywhere, a lead in their own department.
+  const canManageTaskRow = (t: Task) => currentUser.role === 'ceo' || (currentUser.role === 'team_lead' && t.department === currentUser.department);
 
   const postDiscussion = async () => {
     if (!message.trim()) return;
@@ -196,8 +204,32 @@ const ProjectDetailPage: React.FC = () => {
       {/* Tasks tab */}
       {tab === 'tasks' && (
         <Card>
+          <CardHeader className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="font-semibold text-slate-900 flex items-center gap-2"><ListTodo size={16} /> Project Tasks</h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                {pTasks.filter(t => !t.assigneeIds.length).length > 0
+                  ? `${pTasks.filter(t => !t.assigneeIds.length).length} of ${pTasks.length} still unassigned — pick a person on the right.`
+                  : `${pTasks.length} task${pTasks.length === 1 ? '' : 's'}, all assigned.`}
+              </p>
+            </div>
+            {canAddTasks && (
+              <button onClick={() => setAddTasksOpen(true)} className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 text-white rounded-lg text-xs font-medium hover:bg-indigo-700 transition-colors">
+                <Plus size={13} /> Add tasks
+              </button>
+            )}
+          </CardHeader>
           <div className="divide-y divide-slate-50">
-            {visibleProjectTasks.length === 0 && <p className="text-sm text-slate-400 px-5 py-8 text-center">No visible tasks.</p>}
+            {visibleProjectTasks.length === 0 && (
+              <div className="px-5 py-8 text-center">
+                <p className="text-sm text-slate-400">No tasks in this project yet.</p>
+                {canAddTasks && (
+                  <button onClick={() => setAddTasksOpen(true)} className="mt-3 px-3 py-1.5 bg-indigo-600 text-white rounded-lg text-xs font-medium hover:bg-indigo-700">
+                    Add the first tasks
+                  </button>
+                )}
+              </div>
+            )}
             {visibleProjectTasks.map(t => (
               <div key={t.id} onClick={() => navigate(`/tasks/${t.id}`)} className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-slate-50 cursor-pointer transition-colors">
                 <div className="min-w-0">
@@ -205,6 +237,15 @@ const ProjectDetailPage: React.FC = () => {
                   <p className="text-xs text-slate-400">{t.department} · due {formatDate(t.deadline)}</p>
                 </div>
                 <div className="flex items-center gap-2 flex-shrink-0">
+                  {canManageTaskRow(t) ? (
+                    <AssigneePicker task={t} people={members as User[]} />
+                  ) : (
+                    <span className={cn('text-xs px-2 py-1 rounded-full', t.assigneeIds.length ? 'bg-indigo-50 text-indigo-700' : 'bg-amber-50 text-amber-700')}>
+                      {t.assigneeIds.length
+                        ? t.assigneeIds.map(id => users.find(u => u.id === id)?.name.split(' ')[0]).filter(Boolean).join(', ')
+                        : 'Unassigned'}
+                    </span>
+                  )}
                   <PriorityBadge priority={t.priority} />
                   <StatusBadge status={t.status} />
                 </div>
@@ -277,6 +318,13 @@ const ProjectDetailPage: React.FC = () => {
         </Card>
       )}
 
+      <AddTasksModal
+        open={addTasksOpen}
+        onClose={() => setAddTasksOpen(false)}
+        projectTitle={project.title}
+        onAdd={async titles => { await addProjectTasks(project.id, titles); }}
+      />
+
       {/* Activity */}
       {tab === 'activity' && (
         <Card>
@@ -296,6 +344,66 @@ const ProjectDetailPage: React.FC = () => {
         </Card>
       )}
     </div>
+  );
+};
+
+const AddTasksModal: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  projectTitle: string;
+  onAdd: (titles: string[]) => Promise<void>;
+}> = ({ open, onClose, projectTitle, onAdd }) => {
+  const [titles, setTitles] = useState<string[]>([]);
+  const [draft, setDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const addTitles = (raw: string) => {
+    const parts = raw.split(/[\n,]/).map(t => t.trim()).filter(Boolean);
+    if (!parts.length) return;
+    setTitles(prev => [...prev, ...parts.filter(p => !prev.some(x => x.toLowerCase() === p.toLowerCase()))]);
+    setDraft('');
+  };
+
+  const submit = async () => {
+    if (!titles.length) return;
+    setSaving(true);
+    await onAdd(titles);
+    setSaving(false);
+    setTitles([]);
+    setDraft('');
+    onClose();
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} title={`Add tasks to ${projectTitle}`} size="md"
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={submit} loading={saving} disabled={!titles.length}>Add {titles.length || ''} task{titles.length === 1 ? '' : 's'}</Button></>}>
+      <div className="space-y-3">
+        <p className="text-sm text-slate-500">
+          They land in this project unassigned, due with the project. Assign people here or on the task itself whenever you are ready.
+        </p>
+        <div className="flex gap-2">
+          <input
+            value={draft}
+            onChange={e => setDraft(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addTitles(draft); } }}
+            placeholder="e.g., Backend development — Enter to add, or paste a list"
+            className="flex-1 border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            autoFocus
+          />
+          <Button type="button" variant="secondary" onClick={() => addTitles(draft)} disabled={!draft.trim()}>Add</Button>
+        </div>
+        {titles.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {titles.map(t => (
+              <span key={t} className="flex items-center gap-1.5 pl-3 pr-2 py-1 bg-slate-100 text-slate-700 rounded-full text-xs font-medium">
+                {t}
+                <button type="button" onClick={() => setTitles(prev => prev.filter(x => x !== t))} className="text-slate-400 hover:text-red-500"><X size={12} /></button>
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+    </Modal>
   );
 };
 
