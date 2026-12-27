@@ -17,9 +17,11 @@ import type { DailyReport } from '../../types';
 interface ReportDetailModalProps {
   report: DailyReport | null;
   onClose: () => void;
+  /** Present when the viewer is the author: opens the report for editing and resubmission. */
+  onResubmit?: (report: DailyReport) => void;
 }
 
-export const ReportDetailModal: React.FC<ReportDetailModalProps> = ({ report, onClose }) => {
+export const ReportDetailModal: React.FC<ReportDetailModalProps> = ({ report, onClose, onResubmit }) => {
   const { users, tasks, reviewReport } = useApp();
   const { currentUser } = useAuth();
   const navigate = useNavigate();
@@ -32,6 +34,10 @@ export const ReportDetailModal: React.FC<ReportDetailModalProps> = ({ report, on
   const employee = users.find(u => u.id === report.employeeId);
   const reviewer = canReviewReport(currentUser, report, users);
   const linkedTasks = report.taskIds.map(id => tasks.find(t => t.id === id)).filter(Boolean);
+  // The author can only send a report back when it is theirs to change: a draft, or one
+  // that came back with changes requested. Once it is waiting or approved it is locked.
+  const canResubmit = !!onResubmit && report.employeeId === currentUser.id
+    && (report.status === 'changes_requested' || report.isDraft);
 
   const review = async (status: 'approved' | 'changes_requested') => {
     await reviewReport(report.id, { status, feedback: feedbackDraft || undefined });
@@ -41,18 +47,25 @@ export const ReportDetailModal: React.FC<ReportDetailModalProps> = ({ report, on
   return (
     <Modal open={!!report} onClose={onClose} title="Daily Work Report" size="xl"
       footer={
-        reviewer ? (
-          <>
-            <Button variant="secondary" icon={<RotateCcw size={14} />} onClick={() => review('changes_requested')}>Request Changes</Button>
-            {currentUser.role === 'ceo' ? (
-              <Button icon={<CheckCircle2 size={14} />} onClick={() => review('approved')}>Approve</Button>
-            ) : (
-              <span className="text-xs text-slate-400 max-w-52 self-center">Only a cofounder can approve. Request changes or leave feedback.</span>
-            )}
-          </>
-        ) : (
-          <Button variant="secondary" onClick={onClose}>Close</Button>
-        )
+        <>
+          {canResubmit && (
+            <Button icon={<Send size={14} />} onClick={() => onResubmit!(report)}>
+              {report.isDraft ? 'Finish and Submit' : 'Update and Resubmit'}
+            </Button>
+          )}
+          {reviewer ? (
+            <>
+              <Button variant="secondary" icon={<RotateCcw size={14} />} onClick={() => review('changes_requested')}>Request Changes</Button>
+              {currentUser.role === 'ceo' ? (
+                <Button icon={<CheckCircle2 size={14} />} onClick={() => review('approved')}>Approve</Button>
+              ) : (
+                <span className="text-xs text-slate-400 max-w-52 self-center">Only a cofounder can approve. Request changes or leave feedback.</span>
+              )}
+            </>
+          ) : (
+            !canResubmit && <Button variant="secondary" onClick={onClose}>Close</Button>
+          )}
+        </>
       }
     >
       <div className="space-y-5">
@@ -69,6 +82,9 @@ export const ReportDetailModal: React.FC<ReportDetailModalProps> = ({ report, on
           <div className="text-right">
             <ReviewStatusBadge status={report.status} />
             <p className="text-xs text-slate-400 mt-1">Report date: {formatDate(report.date)}</p>
+            {report.resubmittedAt && (
+              <p className="text-xs text-indigo-500 mt-0.5">Resubmitted {formatDateTime(report.resubmittedAt)}</p>
+            )}
             {report.isDraft && <p className="text-xs text-slate-400">Draft — not yet submitted</p>}
           </div>
         </div>

@@ -18,6 +18,7 @@ const ReportsPage: React.FC = () => {
   const { reports, users } = useApp();
   const [submitOpen, setSubmitOpen] = useState(false);
   const [detail, setDetail] = useState<DailyReport | null>(null);
+  const [editing, setEditing] = useState<DailyReport | null>(null);
 
   const visible = useMemo(
     () => (currentUser ? visibleReports(currentUser, reports, users) : [])
@@ -100,7 +101,12 @@ const ReportsPage: React.FC = () => {
       </Card>
 
       <DailyReportModal open={submitOpen} onClose={() => setSubmitOpen(false)} />
-      <ReportDetailModal report={detail} onClose={() => setDetail(null)} />
+      <DailyReportModal open={!!editing} editing={editing} onClose={() => setEditing(null)} />
+      <ReportDetailModal
+        report={detail}
+        onClose={() => setDetail(null)}
+        onResubmit={r => { setDetail(null); setEditing(r); }}
+      />
     </div>
   );
 };

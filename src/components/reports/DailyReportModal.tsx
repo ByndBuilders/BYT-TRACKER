@@ -21,9 +21,9 @@ const linkKinds = [
   { value: 'link', label: 'Other website', icon: <Link2 size={14} /> },
 ];
 
-export const DailyReportModal: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
+export const DailyReportModal: React.FC<{ open: boolean; onClose: () => void; editing?: DailyReport | null }> = ({ open, onClose, editing }) => {
   const { currentUser } = useAuth();
-  const { tasks, projects, submitReport } = useApp();
+  const { tasks, projects, submitReport, resubmitReport } = useApp();
   const { toast } = useToast();
 
   const [workedOn, setWorkedOn] = useState('');
@@ -39,6 +39,7 @@ export const DailyReportModal: React.FC<{ open: boolean; onClose: () => void }> 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [success, setSuccess] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
 
   // link attachment draft state
   const [linkUrl, setLinkUrl] = useState('');
@@ -50,13 +51,28 @@ export const DailyReportModal: React.FC<{ open: boolean; onClose: () => void }> 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (open) {
-      setWorkedOn(''); setTaskIds([]); setAccomplishments(''); setPending('');
-      setTomorrowPlan(''); setHasBlocker('no'); setBlockerDescription('');
-      setHoursSpent('8'); setAdditionalComments(''); setEvidences([]);
-      setErrors({}); setSuccess(null); setLinkUrl(''); setLinkKind('github'); setLinkDesc('');
+    if (!open) return;
+    setFormError('');
+    setErrors({}); setSuccess(null); setLinkUrl(''); setLinkKind('github'); setLinkDesc('');
+    if (editing) {
+      // Editing an existing report: a draft being finished, or one sent back with
+      // changes requested. Everything is prefilled so they change only what was asked.
+      setWorkedOn(editing.workedOn || '');
+      setTaskIds(editing.taskIds || []);
+      setAccomplishments(editing.accomplishments || '');
+      setPending(editing.pending || '');
+      setTomorrowPlan(editing.tomorrowPlan || '');
+      setHasBlocker(editing.hasBlocker ? 'yes' : 'no');
+      setBlockerDescription(editing.blockerDescription || '');
+      setHoursSpent(String(editing.hoursSpent ?? 8));
+      setAdditionalComments(editing.additionalComments || '');
+      setEvidences(editing.evidences || []);
+      return;
     }
-  }, [open]);
+    setWorkedOn(''); setTaskIds([]); setAccomplishments(''); setPending('');
+    setTomorrowPlan(''); setHasBlocker('no'); setBlockerDescription('');
+    setHoursSpent('8'); setAdditionalComments(''); setEvidences([]);
+  }, [open, editing?.id]);
 
   if (!currentUser) return null;
 
@@ -81,7 +97,8 @@ export const DailyReportModal: React.FC<{ open: boolean; onClose: () => void }> 
   const saveReport = async (asDraft: boolean) => {
     if (!asDraft && !validate()) return;
     setSaving(true);
-    const saved = await submitReport({
+    setFormError('');
+    const payload = {
       workedOn: workedOn.trim(),
       taskIds,
       accomplishments: accomplishments.trim(),
@@ -93,8 +110,25 @@ export const DailyReportModal: React.FC<{ open: boolean; onClose: () => void }> 
       evidences,
       additionalComments: additionalComments.trim() || undefined,
       isDraft: asDraft,
-      date: todayStr,
-    });
+      date: editing ? editing.date : todayStr,
+    };
+    if (editing) {
+      // Send it back for review. The server answers with a real reason when it refuses
+      // (already approved, already waiting), so that message is shown rather than a guess.
+      try {
+        const saved = await resubmitReport(editing.id, payload);
+        setSaving(false);
+        if (!saved) throw new Error('The report could not be sent back for review.');
+        setSuccess(editing.isDraft ? 'Draft submitted. It is waiting for review.' : 'Sent back for review. Your cofounder will see the updated report.');
+        setTimeout(() => onClose(), 1200);
+        return;
+      } catch (err: any) {
+        setSaving(false);
+        setFormError(err?.message || 'The report could not be sent back for review.');
+        return;
+      }
+    }
+    const saved = await submitReport(payload);
     setSaving(false);
     if (!saved) {
       toast('Report not saved', 'The server rejected the submission. Double-check the required fields.', 'notification');
@@ -156,15 +190,39 @@ export const DailyReportModal: React.FC<{ open: boolean; onClose: () => void }> 
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Submit Daily Work Update" size="xl"
+    <Modal open={open} onClose={onClose}
+      title={editing ? (editing.isDraft ? 'Finish Your Draft' : 'Update and Resubmit') : 'Submit Daily Work Update'} size="xl"
       footer={
-        <>
-          <span className="mr-auto text-xs text-slate-400">Prototype note: files stay in your browser only and are not uploaded anywhere.</span>
-          <Button variant="secondary" onClick={() => saveReport(true)} loading={saving}>Save as Draft</Button>
-          <Button onClick={() => saveReport(false)} loading={saving} icon={<CheckCircle2 size={14} />}>Submit Daily Update</Button>
-        </>
+        editing ? (
+          <>
+            <span className="mr-auto text-xs text-slate-400">
+              {editing.isDraft ? 'Submitting sends this report to your manager for review.' : 'Your cofounder will see this as resubmitted and can review it again.'}
+            </span>
+            <Button variant="secondary" onClick={onClose}>Cancel</Button>
+            <Button onClick={() => saveReport(false)} loading={saving} icon={<CheckCircle2 size={14} />}>
+              {editing.isDraft ? 'Submit for Review' : 'Submit Changes for Review'}
+            </Button>
+          </>
+        ) : (
+          <>
+            <span className="mr-auto text-xs text-slate-400">Prototype note: files stay in your browser only and are not uploaded anywhere.</span>
+            <Button variant="secondary" onClick={() => saveReport(true)} loading={saving}>Save as Draft</Button>
+            <Button onClick={() => saveReport(false)} loading={saving} icon={<CheckCircle2 size={14} />}>Submit Daily Update</Button>
+          </>
+        )
       }
     >
+      {editing && !editing.isDraft && editing.status === 'changes_requested' && editing.feedback && (
+        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-3">
+          <p className="text-xs font-semibold text-amber-800 uppercase tracking-wide">Changes your cofounder asked for</p>
+          <p className="text-sm text-amber-800 mt-1 whitespace-pre-line">{editing.feedback}</p>
+        </div>
+      )}
+      {formError && (
+        <div className="mb-4 flex items-start gap-2 px-3.5 py-2.5 bg-red-50 border border-red-100 rounded-lg text-sm text-red-700">
+          <AlertCircle size={15} className="mt-0.5 flex-shrink-0" /> <span>{formError}</span>
+        </div>
+      )}
       {success && (
         <div className="mb-4 flex items-center gap-2 px-3.5 py-2.5 bg-emerald-50 border border-emerald-100 rounded-lg text-sm text-emerald-700 animate-fade-in">
           <CheckCircle2 size={16} /> {success}

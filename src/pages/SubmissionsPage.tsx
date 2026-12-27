@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Send, FileText, MessageSquare, CheckCircle2 } from 'lucide-react';
+import { Send, FileText, MessageSquare, CheckCircle2, RefreshCw } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useApp } from '../context/AppContext';
 import { Card, CardHeader } from '../components/ui/Card';
@@ -16,6 +16,7 @@ const SubmissionsPage: React.FC = () => {
   const { reports, tasks } = useApp();
   const [submitOpen, setSubmitOpen] = useState(false);
   const [detail, setDetail] = useState<DailyReport | null>(null);
+  const [editing, setEditing] = useState<DailyReport | null>(null);
 
   if (!currentUser) return null;
 
@@ -26,7 +27,8 @@ const SubmissionsPage: React.FC = () => {
   const drafts = mine.filter(r => r.isDraft);
   const submitted = mine.filter(r => !r.isDraft);
   const approvedCount = submitted.filter(r => r.status === 'approved').length;
-  const changesCount = submitted.filter(r => r.status === 'changes_requested').length;
+  const changesNeeded = submitted.filter(r => r.status === 'changes_requested');
+  const changesCount = changesNeeded.length;
   const todayStr = new Date().toISOString().split('T')[0];
   const submittedToday = submitted.some(r => r.date === todayStr);
 
@@ -66,12 +68,25 @@ const SubmissionsPage: React.FC = () => {
       </div>
 
       {/* Feedback needing attention */}
-      {submitted.filter(r => r.status === 'changes_requested').length > 0 && (
+      {changesNeeded.length > 0 && (
         <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-5 py-4">
           <p className="text-sm font-semibold text-amber-800">Action needed</p>
           <p className="text-sm text-amber-700 mt-0.5">
-            You have report(s) with requested changes. Review the feedback and submit an updated report.
+            {changesNeeded.length === 1 ? 'One report came back with changes requested.' : `${changesNeeded.length} reports came back with changes requested.`} Update it and submit it for review again.
           </p>
+          <div className="mt-3 space-y-2">
+            {changesNeeded.map(r => (
+              <div key={r.id} className="flex flex-wrap items-center gap-3 bg-white border border-amber-200 rounded-lg px-3.5 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-slate-800">{formatDate(r.date)}</p>
+                  {r.feedback && <p className="text-xs text-slate-500 line-clamp-2 mt-0.5">{r.feedback}</p>}
+                </div>
+                <button onClick={() => setEditing(r)} className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 text-white rounded-lg text-xs font-medium hover:bg-indigo-700 transition-colors">
+                  <RefreshCw size={12} /> Update &amp; resubmit
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -81,9 +96,9 @@ const SubmissionsPage: React.FC = () => {
           <CardHeader><h2 className="font-semibold text-slate-900">Drafts</h2></CardHeader>
           <div className="divide-y divide-slate-50">
             {drafts.map(r => (
-              <div key={r.id} onClick={() => setDetail(r)} className="flex items-center justify-between px-5 py-3 hover:bg-slate-50 cursor-pointer transition-colors">
+              <div key={r.id} onClick={() => setEditing(r)} className="flex items-center justify-between px-5 py-3 hover:bg-slate-50 cursor-pointer transition-colors">
                 <p className="text-sm text-slate-700">{formatDate(r.date)} draft — {r.workedOn.slice(0, 60) || 'empty'}</p>
-                <span className="text-xs px-2 py-0.5 bg-slate-100 text-slate-500 rounded-full">Draft</span>
+                <span className="text-xs px-2 py-0.5 bg-slate-100 text-slate-500 rounded-full">Resume</span>
               </div>
             ))}
           </div>
@@ -113,6 +128,14 @@ const SubmissionsPage: React.FC = () => {
                 </div>
                 <div className="flex flex-col items-end gap-1.5 flex-shrink-0">
                   <ReviewStatusBadge status={r.status} />
+                  {r.status === 'changes_requested' && (
+                    <button
+                      onClick={e => { e.stopPropagation(); setEditing(r); }}
+                      className="flex items-center gap-1 px-2.5 py-1 bg-indigo-600 text-white rounded-lg text-[11px] font-medium hover:bg-indigo-700 transition-colors"
+                    >
+                      <RefreshCw size={11} /> Resubmit
+                    </button>
+                  )}
                 </div>
               </div>
               {r.feedback && (
@@ -128,7 +151,12 @@ const SubmissionsPage: React.FC = () => {
       </Card>
 
       <DailyReportModal open={submitOpen} onClose={() => setSubmitOpen(false)} />
-      <ReportDetailModal report={detail} onClose={() => setDetail(null)} />
+      <DailyReportModal open={!!editing} editing={editing} onClose={() => setEditing(null)} />
+      <ReportDetailModal
+        report={detail}
+        onClose={() => setDetail(null)}
+        onResubmit={r => { setDetail(null); setEditing(r); }}
+      />
     </div>
   );
 };

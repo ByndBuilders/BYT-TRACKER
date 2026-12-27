@@ -367,6 +367,55 @@ export function localApiCall(path: string, method: string, body: any, token: str
     return { status: 200, data: { report, snapshot: snapshotFor(db, user.id) } };
   }
 
+  // ── reports resubmit (author, after changes were requested) ──
+  const resubmitMatch = path.match(/^\/api\/reports\/([^/]+)\/resubmit$/);
+  if (resubmitMatch && method === 'POST') {
+    if (!user) return { status: 401, data: { error: 'Not signed in.' } };
+    const report = db.reports.find(x => x.id === resubmitMatch[1]);
+    if (!report) return { status: 404, data: { error: 'Report not found.' } };
+    if (report.employeeId !== user.id)
+      return { status: 403, data: { error: 'Only the person who wrote this report can resubmit it.' } };
+    const wasDraft = !!report.isDraft;
+    if (!wasDraft && report.status === 'approved')
+      return { status: 409, data: { error: 'This report is already approved, so there is nothing to resubmit.' } };
+    if (!wasDraft && report.status === 'pending')
+      return { status: 409, data: { error: 'This report is already waiting for review.' } };
+    const r = body.report || body;
+    if (!r.workedOn || !r.accomplishments)
+      return { status: 400, data: { error: 'Work summary and accomplishments are required.' } };
+    report.workedOn = String(r.workedOn);
+    if (Array.isArray(r.taskIds)) report.taskIds = r.taskIds;
+    report.accomplishments = String(r.accomplishments);
+    report.pending = String(r.pending || '');
+    report.tomorrowPlan = String(r.tomorrowPlan || '');
+    report.hasBlocker = !!r.hasBlocker;
+    report.blockerDescription = r.hasBlocker ? (r.blockerDescription || undefined) : undefined;
+    report.hoursSpent = Number(r.hoursSpent) || 0;
+    if (Array.isArray(r.evidences)) report.evidences = r.evidences;
+    report.additionalComments = r.additionalComments || undefined;
+    report.isDraft = false;
+    report.status = 'pending';
+    report.reviewedBy = undefined;
+    report.resubmittedAt = now();
+    report.resubmitCount = (report.resubmitCount || 0) + 1;
+    activity(db, user.id, 'submission',
+      wasDraft
+        ? `${user.name} submitted a daily work report`
+        : `${user.name} resubmitted a daily work report after changes were requested`,
+      report.id);
+    const title = wasDraft ? 'Daily report submitted' : 'Report resubmitted';
+    const line = wasDraft
+      ? `${user.name} (${user.department}) submitted a work report for review.`
+      : `${user.name} (${user.department}) resubmitted their work report after your changes. It is waiting for review again.`;
+    db.users.filter(u => u.role === 'ceo').forEach(cf => {
+      if (cf.id !== user.id) notify(db, cf.id, 'report_submitted', title, line, { id: report.id, type: 'report' });
+    });
+    const lead = db.users.find(u => u.role === 'team_lead' && u.department === user.department);
+    if (lead && lead.id !== user.id) notify(db, lead.id, 'report_submitted', title, line, { id: report.id, type: 'report' });
+    save(db);
+    return { status: 200, data: { report, snapshot: snapshotFor(db, user.id) } };
+  }
+
   // ── teams POST ──
   if (path === '/api/teams' && method === 'POST') {
     if (!user) return { status: 401, data: { error: 'Not signed in.' } };

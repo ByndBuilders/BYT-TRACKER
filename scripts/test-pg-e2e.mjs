@@ -193,6 +193,12 @@ try {
   await ssePromise;
   check('SSE pushed hello + snapshot to the connected employee', sseEvents.includes('hello') && sseEvents.includes('snapshot'), sseEvents.join(','));
 
+  // ── C-suite designations drive the Employees chart ──
+  r = await call('/api/users', { method: 'POST', token: ct, body: { name: 'Meera Rao', email: 'meera.cto@bynd.dev', designation: 'CTO', role: 'ceo', password: 'secret123' } });
+  check('a cofounder can be added with a C-suite designation', r.status === 200 && r.data.user?.designation === 'CTO' && r.data.user?.role === 'ceo', `${r.status} ${r.data.error || ''}`);
+  r = await call('/api/bootstrap', { token: ct });
+  check('the CTO is in the directory the leadership chart reads', (r.data.users || []).some((u) => u.designation === 'CTO' && u.role === 'ceo'));
+
   // ── report flow ──
   r = await call('/api/reports', { method: 'POST', token: ut, body: { workedOn: 'Push notifications', accomplishments: 'Wired APNs', taskIds: [taskId], hoursSpent: 6.5 } });
   check('employee submits a daily report', r.status === 200 && !!r.data.report?.id, r.data.error || '');
@@ -207,8 +213,27 @@ try {
   r = await call(`/api/reports/${reportId}`, { method: 'PATCH', token: ut, body: { status: 'changes_requested', feedback: 'Tighten the summary' } });
   check('a non-cofounder can still request changes', r.status === 200 && r.data.report?.status === 'changes_requested', r.data.error || '');
 
+  // ── resubmitting after changes were requested ──
+  r = await call(`/api/reports/${reportId}/resubmit`, { method: 'POST', token: ct, body: { report: { workedOn: 'not mine', accomplishments: 'not mine' } } });
+  check('only the author can resubmit a report', r.status === 403, `${r.status} ${r.data.error || ''}`);
+
+  r = await call(`/api/reports/${reportId}/resubmit`, { method: 'POST', token: ut, body: { report: { workedOn: 'Push notifications, tightened', accomplishments: 'Wired APNs and added tests', tomorrowPlan: 'Ship it', hoursSpent: 7 } } });
+  check('the author resubmits after changes were requested', r.status === 200 && r.data.report?.status === 'pending', `${r.status} ${r.data.error || ''}`);
+  check('the resubmission keeps the new text, stamps the time and counts', r.data.report?.workedOn === 'Push notifications, tightened' && r.data.report?.resubmitCount === 1 && !!r.data.report?.resubmittedAt);
+  check('the feedback they were asked to act on stays on the report', r.data.report?.feedback === 'Tighten the summary');
+
+  r = await call('/api/bootstrap', { token: ct });
+  check('cofounders are notified when a report comes back', (r.data.reports || []).some((x) => x.id === reportId && x.status === 'pending')
+    && (r.data.notifications || []).some((n) => n.title === 'Report resubmitted'));
+
+  r = await call(`/api/reports/${reportId}/resubmit`, { method: 'POST', token: ut, body: { report: { workedOn: 'again', accomplishments: 'again' } } });
+  check('a report already waiting for review is not resubmitted twice', r.status === 409, `${r.status} ${r.data.error || ''}`);
+
   r = await call(`/api/reports/${reportId}`, { method: 'PATCH', token: ct, body: { status: 'approved', feedback: 'Looks good' } });
   check('cofounder approves the report', r.status === 200 && r.data.report?.status === 'approved');
+
+  r = await call(`/api/reports/${reportId}/resubmit`, { method: 'POST', token: ut, body: { report: { workedOn: 'late', accomplishments: 'late' } } });
+  check('an approved report cannot be resubmitted', r.status === 409, `${r.status} ${r.data.error || ''}`);
 
   // ── durability: full restart against the same database ──
   await stopServer(api);

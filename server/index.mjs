@@ -506,6 +506,56 @@ route('PATCH', '/api/reports/:id', async (req, res, body, user, _token, params) 
   send(res, 200, { report, snapshot: snapshotFor(user.id) });
 });
 
+// The author's way back in. After a cofounder requests changes the report is locked
+// to review; this is how the person edits it and sends it for review again. A draft
+// takes the same path when they finish it.
+route('POST', '/api/reports/:id/resubmit', async (req, res, body, user, _token, params) => {
+  if (!user) return send(res, 401, { error: 'Not signed in.' });
+  const report = db.reports.find(x => x.id === params.id);
+  if (!report) return send(res, 404, { error: 'Report not found.' });
+  if (report.employeeId !== user.id)
+    return send(res, 403, { error: 'Only the person who wrote this report can resubmit it.' });
+  const wasDraft = !!report.isDraft;
+  if (!wasDraft && report.status === 'approved')
+    return send(res, 409, { error: 'This report is already approved, so there is nothing to resubmit.' });
+  if (!wasDraft && report.status === 'pending')
+    return send(res, 409, { error: 'This report is already waiting for review.' });
+  const r = body.report || body;
+  if (!r.workedOn || !r.accomplishments)
+    return send(res, 400, { error: 'Work summary and accomplishments are required.' });
+  report.workedOn = String(r.workedOn);
+  if (Array.isArray(r.taskIds)) report.taskIds = r.taskIds;
+  report.accomplishments = String(r.accomplishments);
+  report.pending = String(r.pending || '');
+  report.tomorrowPlan = String(r.tomorrowPlan || '');
+  report.hasBlocker = !!r.hasBlocker;
+  report.blockerDescription = r.hasBlocker ? (r.blockerDescription || undefined) : undefined;
+  report.hoursSpent = Number(r.hoursSpent) || 0;
+  if (Array.isArray(r.evidences)) report.evidences = r.evidences;
+  report.additionalComments = r.additionalComments || undefined;
+  report.isDraft = false;
+  report.status = 'pending';
+  report.reviewedBy = undefined;
+  report.resubmittedAt = now();
+  report.resubmitCount = (report.resubmitCount || 0) + 1;
+  // The last feedback stays on the report: it is what they were asked to change.
+  activity(user.id, 'submission',
+    wasDraft
+      ? `${user.name} submitted a daily work report`
+      : `${user.name} resubmitted a daily work report after changes were requested`,
+    report.id);
+  const title = wasDraft ? 'Daily report submitted' : 'Report resubmitted';
+  const line = wasDraft
+    ? `${user.name} (${user.department}) submitted a work report for review.`
+    : `${user.name} (${user.department}) resubmitted their work report after your changes. It is waiting for review again.`;
+  cofounders().forEach(cf => cf.id !== user.id && notify(cf.id, 'report_submitted', title, line, { id: report.id, type: 'report' }));
+  const lead = deptLead(user.department);
+  if (lead && lead.id !== user.id) notify(lead.id, 'report_submitted', title, line, { id: report.id, type: 'report' });
+  if (user.managerId && user.managerId !== user.id) notify(user.managerId, 'report_submitted', title, line, { id: report.id, type: 'report' });
+  await persist(); broadcastSnapshot();
+  send(res, 200, { report, snapshot: snapshotFor(user.id) });
+});
+
 // ─── Teams (workspaces) ────────────────────────────────────────────────────────
 route('POST', '/api/teams', async (req, res, body, user) => {
   if (!user) return send(res, 401, { error: 'Not signed in.' });

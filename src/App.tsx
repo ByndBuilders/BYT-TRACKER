@@ -47,7 +47,11 @@ const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
 /** Role gate: only allow listed roles */
 const RequireRole: React.FC<{ roles: string[]; children: React.ReactNode }> = ({ roles, children }) => {
-  const { currentUser } = useAuth();
+  const { currentUser, isLoading } = useAuth();
+  // Wait for the session to load before deciding. This gate sits outside RequireAuth, so on a
+  // refresh or a direct link the user was briefly null and every gated page bounced to the
+  // dashboard even for a cofounder.
+  if (isLoading) return null;
   if (!currentUser || !roles.includes(currentUser.role)) {
     return <Navigate to="/dashboard" replace />;
   }

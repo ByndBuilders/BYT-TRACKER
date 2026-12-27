@@ -4,7 +4,7 @@ import { Users, UserPlus, Search, Pencil, ShieldOff, Eye, EyeOff, KeyRound } fro
 import { useAuth } from '../context/AuthContext';
 import { useApp } from '../context/AppContext';
 import { visibleUsers } from '../utils/permissions';
-import { Card } from '../components/ui/Card';
+import { Card, CardHeader } from '../components/ui/Card';
 import { Avatar } from '../components/ui/Avatar';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Modal } from '../components/ui/Modal';
@@ -12,7 +12,7 @@ import { Button } from '../components/ui/Button';
 import { Input, Select } from '../components/ui/Input';
 import { useToast } from '../components/ui/Toast';
 import { formatDate, getInitials, cn } from '../utils/helpers';
-import type { User, UserRole } from '../types';
+import type { User, UserRole, Task, DailyReport } from '../types';
 
 const EmployeeFormModal: React.FC<{
   open: boolean;
@@ -154,6 +154,25 @@ const EmployeeFormModal: React.FC<{
           <Select label="Manager" value={managerId} onChange={e => setManagerId(e.target.value)} options={managerOptions} />
           <Input label="Joining date" type="date" value={joinDate} onChange={e => setJoinDate(e.target.value)} />
         </div>
+        {role === 'ceo' && (
+          <div className="flex flex-wrap items-center gap-2 -mt-1">
+            <span className="text-xs text-slate-400">Leadership title:</span>
+            {LEADERSHIP_TITLES.map(t => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => { setDesignation(t); setErrors(prev => ({ ...prev, designation: '' })); }}
+                className={cn('px-2.5 py-1 rounded-full text-xs font-medium border transition-colors',
+                  designation.trim().toUpperCase() === t
+                    ? 'bg-indigo-600 text-white border-indigo-600'
+                    : 'bg-white text-slate-600 border-slate-200 hover:border-indigo-300')}
+              >
+                {t}
+              </button>
+            ))}
+            <span className="text-xs text-slate-400">— or type any title above. CEO sits at the top of the Employees chart.</span>
+          </div>
+        )}
         {!editing && (
           <div>
             <label className="text-sm font-medium text-slate-700">Password *</label>
@@ -284,6 +303,129 @@ const ResetPasswordModal: React.FC<{ open: boolean; onClose: () => void }> = ({ 
   );
 };
 
+const LEADERSHIP_TITLES = ['CEO', 'CTO', 'CFO', 'CMO', 'COO'];
+
+/** Where a cofounder sits in the leadership chart, read from their designation. */
+const leadershipRank = (u: User): number => {
+  const d = (u.designation || '').toLowerCase();
+  if (/\bceo\b|chief executive|\bfounder\b|\bowner\b/.test(d)) return 0;
+  if (/\bcto\b|chief techn/.test(d)) return 1;
+  if (/\bcfo\b|chief fin/.test(d)) return 2;
+  if (/\bcmo\b|chief mark/.test(d)) return 3;
+  if (/\bcoo\b|chief oper/.test(d)) return 4;
+  return 5;
+};
+
+const ROLE_LABEL: Record<UserRole, string> = {
+  ceo: 'Cofounder',
+  team_lead: 'Team Lead',
+  employee: 'Team Member',
+};
+
+const PersonCard: React.FC<{
+  u: User;
+  tasks: Task[];
+  reports: DailyReport[];
+  users: User[];
+  canManage: boolean;
+  lead?: boolean;
+  onOpen: () => void;
+  onEdit: () => void;
+  onToggleActive: () => void;
+}> = ({ u, tasks, reports, users, canManage, lead, onOpen, onEdit, onToggleActive }) => {
+  const assigned = tasks.filter(t => t.assigneeIds.includes(u.id));
+  const completed = assigned.filter(t => t.status === 'completed');
+  const reportCount = reports.filter(r => r.employeeId === u.id && !r.isDraft).length;
+  const manager = users.find(x => x.id === u.managerId);
+  return (
+    <Card hover onClick={onOpen} className={cn(lead && 'ring-1 ring-indigo-100')}>
+      <div className="p-5">
+        <div className="flex items-start justify-between">
+          <div className="flex items-center gap-3 min-w-0">
+            <Avatar initials={u.avatar} size="xl" name={u.name} />
+            <div className="min-w-0">
+              <p className="font-semibold text-slate-900 truncate">{u.name}</p>
+              <p className="text-xs text-slate-500 truncate">{u.designation}</p>
+              <p className="text-xs text-slate-400 truncate">{u.email}</p>
+            </div>
+          </div>
+          {!u.active && <span className="px-2 py-0.5 bg-slate-100 text-slate-400 rounded-full text-xs">Inactive</span>}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 mt-3">
+          <span className="px-2 py-0.5 bg-slate-100 text-slate-600 rounded-full text-xs">{u.department}</span>
+          {u.role === 'team_lead' && <span className="px-2 py-0.5 bg-indigo-50 text-indigo-600 rounded-full text-xs font-medium">Team Lead</span>}
+          {manager && <span className="px-2 py-0.5 bg-slate-50 text-slate-500 rounded-full text-xs">Reports to {manager.name.split(' ')[0]}</span>}
+        </div>
+        <div className="grid grid-cols-3 gap-2 mt-4 text-center border-t border-slate-100 pt-3">
+          <div><p className="text-base font-bold text-slate-800">{assigned.length}</p><p className="text-[10px] text-slate-400 uppercase">Tasks</p></div>
+          <div><p className="text-base font-bold text-emerald-600">{completed.length}</p><p className="text-[10px] text-slate-400 uppercase">Done</p></div>
+          <div><p className="text-base font-bold text-indigo-600">{reportCount}</p><p className="text-[10px] text-slate-400 uppercase">Reports</p></div>
+        </div>
+        <p className="text-xs text-slate-400 mt-3">Joined {formatDate(u.joinDate)}</p>
+        {canManage && (
+          <div className="flex gap-2 mt-3" onClick={e => e.stopPropagation()}>
+            <button onClick={onEdit} className="flex items-center gap-1.5 flex-1 justify-center px-3 py-1.5 bg-slate-100 text-slate-700 rounded-lg text-xs font-medium hover:bg-slate-200 transition-colors">
+              <Pencil size={12} /> Edit
+            </button>
+            <button onClick={onToggleActive} className={cn('flex items-center gap-1.5 flex-1 justify-center px-3 py-1.5 rounded-lg text-xs font-medium transition-colors',
+              u.active ? 'bg-red-50 text-red-600 hover:bg-red-100' : 'bg-emerald-50 text-emerald-600 hover:bg-emerald-100')}>
+              <ShieldOff size={12} /> {u.active ? 'Deactivate' : 'Reactivate'}
+            </button>
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+};
+
+/** A cofounder in the leadership chart: title first, because that is the hierarchy. */
+const LeaderCard: React.FC<{
+  u: User;
+  users: User[];
+  canManage: boolean;
+  onOpen: () => void;
+  onEdit: () => void;
+  onToggleActive: () => void;
+}> = ({ u, users, canManage, onOpen, onEdit, onToggleActive }) => {
+  const manager = users.find(x => x.id === u.managerId);
+  return (
+    <div className="w-full max-w-xs">
+      <Card hover onClick={onOpen} className="border-indigo-100">
+        <div className="p-5">
+          <div className="flex items-start justify-between gap-2">
+            <span className="px-2 py-0.5 bg-indigo-600 text-white rounded-md text-[11px] font-semibold tracking-wide uppercase">
+              {u.designation || 'Cofounder'}
+            </span>
+            {!u.active && <span className="px-2 py-0.5 bg-slate-100 text-slate-400 rounded-full text-xs">Inactive</span>}
+          </div>
+          <div className="flex items-center gap-3 mt-3 min-w-0">
+            <Avatar initials={u.avatar} size="xl" name={u.name} />
+            <div className="min-w-0">
+              <p className="font-semibold text-slate-900 truncate">{u.name}</p>
+              <p className="text-xs text-slate-400 truncate">{u.email}</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 mt-3">
+            <span className="px-2 py-0.5 bg-slate-100 text-slate-600 rounded-full text-xs">{u.department}</span>
+            {manager && <span className="px-2 py-0.5 bg-slate-50 text-slate-500 rounded-full text-xs">Reports to {manager.name.split(' ')[0]}</span>}
+          </div>
+          {canManage && (
+            <div className="flex gap-2 mt-3" onClick={e => e.stopPropagation()}>
+              <button onClick={onEdit} className="flex items-center gap-1.5 flex-1 justify-center px-3 py-1.5 bg-slate-100 text-slate-700 rounded-lg text-xs font-medium hover:bg-slate-200 transition-colors">
+                <Pencil size={12} /> Edit
+              </button>
+              <button onClick={onToggleActive} className={cn('flex items-center gap-1.5 flex-1 justify-center px-3 py-1.5 rounded-lg text-xs font-medium transition-colors',
+                u.active ? 'bg-red-50 text-red-600 hover:bg-red-100' : 'bg-emerald-50 text-emerald-600 hover:bg-emerald-100')}>
+                <ShieldOff size={12} /> {u.active ? 'Deactivate' : 'Reactivate'}
+              </button>
+            </div>
+          )}
+        </div>
+      </Card>
+    </div>
+  );
+};
+
 const EmployeesPage: React.FC = () => {
   const { currentUser } = useAuth();
   const { users, tasks, reports, teams, updateUser } = useApp();
@@ -298,13 +440,48 @@ const EmployeesPage: React.FC = () => {
   const [confirmDeactivate, setConfirmDeactivate] = useState<User | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
 
-  const scoped = useMemo(() => visibleUsers(currentUser!, users).filter(u => u.role !== 'ceo'), [users, currentUser]);
-
-  const rows = scoped.filter(u => {
+  const matches = (u: User) => {
     if (deptFilter !== 'all' && u.department !== deptFilter) return false;
-    if (search && !(`${u.name} ${u.email} ${u.designation}`.toLowerCase().includes(search.toLowerCase()))) return false;
+    if (search && !(`${u.name} ${u.email} ${u.designation} ${u.department}`.toLowerCase().includes(search.toLowerCase()))) return false;
     return true;
-  });
+  };
+
+  const scoped = useMemo(
+    () => (currentUser ? visibleUsers(currentUser, users).filter(matches) : []),
+    [users, currentUser, search, deptFilter]
+  );
+
+  // Cofounders are the leadership layer: CEO at the top, the rest of the C-suite under them.
+  const leadership = useMemo(
+    () => scoped.filter(u => u.role === 'ceo')
+      .sort((a, b) => leadershipRank(a) - leadershipRank(b) || a.name.localeCompare(b.name)),
+    [scoped]
+  );
+  const topLeader = leadership.length > 1 ? leadership.find(u => leadershipRank(u) === 0) : undefined;
+  const otherLeaders = topLeader ? leadership.filter(u => u.id !== topLeader.id) : leadership;
+
+  // Everyone else, grouped by department, with that department's lead first.
+  const departments = useMemo(() => {
+    const map = new Map<string, User[]>();
+    scoped.filter(u => u.role !== 'ceo').forEach(u => {
+      const key = u.department || 'Unassigned';
+      if (!map.has(key)) map.set(key, []);
+      map.get(key)!.push(u);
+    });
+    return Array.from(map.entries())
+      .map(([name, people]) => ({
+        name,
+        lead: teams.find(t => t.name === name)?.leadId,
+        people: people.slice().sort((a, b) => {
+          const ar = a.role === 'team_lead' ? 0 : 1;
+          const br = b.role === 'team_lead' ? 0 : 1;
+          return ar - br || a.name.localeCompare(b.name);
+        }),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [scoped, teams]);
+
+  const totalPeople = leadership.length + departments.reduce((n, d) => n + d.people.length, 0);
 
   const deactivate = async (u: User) => {
     await updateUser(u.id, { active: !u.active });
@@ -315,13 +492,20 @@ const EmployeesPage: React.FC = () => {
   if (!currentUser) return null;
   const isCEO = currentUser.role === 'ceo';
 
+  const cardProps = (u: User, lead?: boolean) => ({
+    u, tasks, reports, users, canManage: isCEO, lead,
+    onOpen: () => navigate(`/employees/${u.id}`),
+    onEdit: () => { setEditing(u); setFormOpen(true); },
+    onToggleActive: () => setConfirmDeactivate(u),
+  });
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Employees</h1>
           <p className="text-sm text-slate-500 mt-1">
-            {isCEO ? 'Everyone in the organization.' : `People you can see — your department and project collaborators.`}
+            {isCEO ? 'The whole organization, from the C-suite down through every department.' : `People you can see — your department and project collaborators.`}
           </p>
         </div>
         {isCEO && (
@@ -340,63 +524,81 @@ const EmployeesPage: React.FC = () => {
       <div className="flex flex-wrap gap-3 items-center">
         <div className="relative flex-1 min-w-52 max-w-80">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search name, email, role..." className="w-full border border-slate-200 rounded-lg pl-9 pr-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search name, email, designation..." className="w-full border border-slate-200 rounded-lg pl-9 pr-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500" />
         </div>
         <select value={deptFilter} onChange={e => setDeptFilter(e.target.value)} className="text-sm border border-slate-200 rounded-lg px-3 py-2 bg-white">
           <option value="all">All departments</option>
           {teams.map(t => <option key={t.id} value={t.name}>{t.name}</option>)}
         </select>
-        <span className="text-xs text-slate-400 ml-auto">{rows.length} people</span>
+        <span className="text-xs text-slate-400 ml-auto">{totalPeople} people</span>
       </div>
 
-      {rows.length === 0 ? (
+      {totalPeople === 0 ? (
         <EmptyState icon={<Users size={40} />} title="No employees found" description="Try adjusting your search or filters." />
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-          {rows.map(u => {
-            const assigned = tasks.filter(t => t.assigneeIds.includes(u.id));
-            const completed = assigned.filter(t => t.status === 'completed');
-            const reportCount = reports.filter(r => r.employeeId === u.id && !r.isDraft).length;
+        <>
+          {/* Leadership */}
+          {leadership.length > 0 && (
+            <Card>
+              <CardHeader className="flex items-center justify-between">
+                <h2 className="font-semibold text-slate-900">Leadership</h2>
+                <span className="text-xs text-slate-400">{leadership.length} cofounder{leadership.length === 1 ? '' : 's'}</span>
+              </CardHeader>
+              <div className="px-5 pb-6">
+                {topLeader ? (
+                  <>
+                    <div className="flex justify-center">
+                      <LeaderCard u={topLeader} users={users} canManage={isCEO} onOpen={() => navigate(`/employees/${topLeader.id}`)} onEdit={() => { setEditing(topLeader); setFormOpen(true); }} onToggleActive={() => setConfirmDeactivate(topLeader)} />
+                    </div>
+                    {otherLeaders.length > 0 && (
+                      <>
+                        <div className="flex justify-center"><div className="w-px h-5 bg-slate-200" /></div>
+                        <div className="flex justify-center"><div className="h-px bg-slate-200 w-2/3" /></div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 pt-0">
+                          {otherLeaders.map(u => (
+                            <div key={u.id} className="flex flex-col items-center">
+                              <div className="w-px h-5 bg-slate-200" />
+                              <LeaderCard u={u} users={users} canManage={isCEO} onOpen={() => navigate(`/employees/${u.id}`)} onEdit={() => { setEditing(u); setFormOpen(true); }} onToggleActive={() => setConfirmDeactivate(u)} />
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                    {leadership.map(u => (
+                      <LeaderCard key={u.id} u={u} users={users} canManage={isCEO} onOpen={() => navigate(`/employees/${u.id}`)} onEdit={() => { setEditing(u); setFormOpen(true); }} onToggleActive={() => setConfirmDeactivate(u)} />
+                    ))}
+                  </div>
+                )}
+              </div>
+            </Card>
+          )}
+
+          {/* Departments */}
+          {departments.map(d => {
+            const lead = d.people.find(p => p.id === d.lead) || d.people.find(p => p.role === 'team_lead');
             return (
-              <Card key={u.id} hover onClick={() => navigate(`/employees/${u.id}`)}>
-                <div className="p-5">
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <Avatar initials={u.avatar} size="xl" name={u.name} />
-                      <div className="min-w-0">
-                        <p className="font-semibold text-slate-900 truncate">{u.name}</p>
-                        <p className="text-xs text-slate-500 truncate">{u.designation}</p>
-                        <p className="text-xs text-slate-400 truncate">{u.email}</p>
-                      </div>
-                    </div>
-                    {!u.active && <span className="px-2 py-0.5 bg-slate-100 text-slate-400 rounded-full text-xs">Inactive</span>}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 mt-3">
-                    <span className="px-2 py-0.5 bg-slate-100 text-slate-600 rounded-full text-xs">{u.department}</span>
-                    {u.role === 'team_lead' && <span className="px-2 py-0.5 bg-indigo-50 text-indigo-600 rounded-full text-xs font-medium">Team Lead</span>}
-                  </div>
-                  <div className="grid grid-cols-3 gap-2 mt-4 text-center border-t border-slate-100 pt-3">
-                    <div><p className="text-base font-bold text-slate-800">{assigned.length}</p><p className="text-[10px] text-slate-400 uppercase">Tasks</p></div>
-                    <div><p className="text-base font-bold text-emerald-600">{completed.length}</p><p className="text-[10px] text-slate-400 uppercase">Done</p></div>
-                    <div><p className="text-base font-bold text-indigo-600">{reportCount}</p><p className="text-[10px] text-slate-400 uppercase">Reports</p></div>
-                  </div>
-                  <p className="text-xs text-slate-400 mt-3">Joined {formatDate(u.joinDate)}</p>
-                  {isCEO && (
-                    <div className="flex gap-2 mt-3" onClick={e => e.stopPropagation()}>
-                      <button onClick={() => { setEditing(u); setFormOpen(true); }} className="flex items-center gap-1.5 flex-1 justify-center px-3 py-1.5 bg-slate-100 text-slate-700 rounded-lg text-xs font-medium hover:bg-slate-200 transition-colors">
-                        <Pencil size={12} /> Edit
-                      </button>
-                      <button onClick={() => setConfirmDeactivate(u)} className={cn('flex items-center gap-1.5 flex-1 justify-center px-3 py-1.5 rounded-lg text-xs font-medium transition-colors',
-                        u.active ? 'bg-red-50 text-red-600 hover:bg-red-100' : 'bg-emerald-50 text-emerald-600 hover:bg-emerald-100')}>
-                        <ShieldOff size={12} /> {u.active ? 'Deactivate' : 'Reactivate'}
-                      </button>
-                    </div>
+              <div key={d.name}>
+                <div className="flex flex-wrap items-center gap-3 mb-3">
+                  <h2 className="text-base font-semibold text-slate-900">{d.name}</h2>
+                  <span className="text-xs text-slate-400">{d.people.length} {d.people.length === 1 ? 'person' : 'people'}</span>
+                  {lead ? (
+                    <span className="text-xs px-2 py-0.5 bg-indigo-50 text-indigo-600 rounded-full">Lead: {lead.name}</span>
+                  ) : (
+                    <span className="text-xs px-2 py-0.5 bg-slate-100 text-slate-400 rounded-full">No team lead yet</span>
                   )}
                 </div>
-              </Card>
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                  {d.people.map(u => (
+                    <PersonCard key={u.id} {...cardProps(u, u.id === lead?.id)} />
+                  ))}
+                </div>
+              </div>
             );
           })}
-        </div>
+        </>
       )}
 
       <EmployeeFormModal open={formOpen} onClose={() => { setFormOpen(false); setEditing(null); }} editing={editing} />

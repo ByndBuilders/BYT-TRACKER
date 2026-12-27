@@ -102,6 +102,9 @@ export interface DailyReport {
   reviewedBy?: string;
   submittedAt: string;
   isDraft: boolean;
+  /** Set when the author sends a report back after changes were requested. */
+  resubmittedAt?: string;
+  resubmitCount?: number;
 }
 
 export interface Evidence {

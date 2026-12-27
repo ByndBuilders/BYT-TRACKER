@@ -64,6 +64,8 @@ interface AppContextValue {
   addProjectDiscussion: (id: string, content: string) => Promise<void>;
   // reports
   submitReport: (input: ReportInput) => Promise<DailyReport | null>;
+  /** Author edits their own report and sends it for review again after changes were requested. */
+  resubmitReport: (id: string, input: ReportInput) => Promise<DailyReport | null>;
   reviewReport: (id: string, patch: { status?: ReviewStatus; feedback?: string }) => Promise<void>;
   // teams
   createTeam: (input: TeamInput) => Promise<Team | null>;
@@ -174,6 +176,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     catch { return null; }
   }, [mutate]);
 
+  const resubmitReport = useCallback(async (id: string, input: ReportInput) => {
+    // The server's message matters here (already approved, already waiting), so it is not swallowed.
+    const res = await mutate(`/api/reports/${id}/resubmit`, 'POST', { report: input });
+    return res?.report ?? null;
+  }, [mutate]);
+
   const reviewReport = useCallback(async (id: string, patch: { status?: ReviewStatus; feedback?: string }) => {
     try { await mutate(`/api/reports/${id}`, 'PATCH', patch); } catch {}
   }, [mutate]);
@@ -221,7 +229,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     getNotificationsForUser, markNotificationRead, markAllNotificationsRead,
     createTask, updateTask, addTaskComment,
     createProject, updateProject, addProjectDiscussion,
-    submitReport, reviewReport,
+    submitReport, resubmitReport, reviewReport,
     createTeam, updateTeam, deleteTeam,
     createUser, updateUser, resetPassword,
   };
