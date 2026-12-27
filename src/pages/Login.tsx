@@ -75,7 +75,7 @@ const Login: React.FC = () => {
           <div className="w-9 h-9 bg-indigo-600 rounded-xl flex items-center justify-center">
             <Layers size={18} className="text-white" />
           </div>
-          <span className="text-white font-bold text-lg tracking-tight">bynd-tracker</span>
+          <span className="text-white font-bold text-lg tracking-tight">byt tracker</span>
         </div>
         <div className="relative">
           <h1 className="text-3xl font-bold text-white leading-tight max-w-md">
@@ -108,7 +108,7 @@ const Login: React.FC = () => {
             <div className="w-9 h-9 bg-indigo-600 rounded-xl flex items-center justify-center">
               <Layers size={18} className="text-white" />
             </div>
-            <span className="font-bold text-slate-900 text-lg">bynd-tracker</span>
+            <span className="font-bold text-slate-900 text-lg">byt tracker</span>
           </div>
 
           {/* Mode switch */}

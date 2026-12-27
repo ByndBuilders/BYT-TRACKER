@@ -141,7 +141,7 @@ export function localApiCall(path: string, method: string, body: any, token: str
     };
     db.users.push(newUser);
     if (team && !team.memberIds.includes(newUser.id)) team.memberIds.push(newUser.id);
-    notify(db, newUser.id, 'added_to_project', 'Welcome to bynd-tracker', 'Your account is ready. You can now view your dashboard and submit daily updates.');
+    notify(db, newUser.id, 'added_to_project', 'Welcome to byt tracker', 'Your account is ready. You can now view your dashboard and submit daily updates.');
     db.users.filter(u => u.role === 'ceo').forEach(cf => {
       if (cf.id !== newUser.id) notify(db, cf.id, 'report_submitted', 'New signup', `${newUser.name} (${newUser.department}) created an account.`);
     });
@@ -549,7 +549,7 @@ export function localApiCall(path: string, method: string, body: any, token: str
     db.users.push(newUser);
     const team = db.teams.find(t => t.name.toLowerCase() === String(department).toLowerCase());
     if (team && !team.memberIds.includes(newUser.id)) team.memberIds.push(newUser.id);
-    notify(db, newUser.id, 'added_to_project', 'Welcome to bynd-tracker', `${user.name} created your account. Sign in with your email and password demo123.`);
+    notify(db, newUser.id, 'added_to_project', 'Welcome to byt tracker', `${user.name} created your account. Sign in with your email and password demo123.`);
     save(db);
     return { status: 200, data: { user: sanitize(newUser), snapshot: snapshotFor(db, user.id) } };
   }

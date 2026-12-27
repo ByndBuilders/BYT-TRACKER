@@ -66,7 +66,7 @@ const WorkspacePage: React.FC = () => {
   const copyCredentials = (team: Team) => {
     const lead = users.find(u => u.id === team.leadId);
     const text = [
-      `${team.name} workspace — bynd-tracker`,
+      `${team.name} workspace — byt tracker`,
       lead ? `Team lead sign-in: ${lead.email}` : 'Team lead: not assigned yet',
       `(Leads sign in with their own account password — accounts are created via sign-up.)`,
     ].join('\n');

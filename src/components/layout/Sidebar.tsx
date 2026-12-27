@@ -84,7 +84,7 @@ export const Sidebar: React.FC<{ collapsed?: boolean }> = ({ collapsed }) => {
         <div className="w-7 h-7 bg-indigo-600 rounded-lg flex items-center justify-center flex-shrink-0">
           <Layers size={15} className="text-white" />
         </div>
-        {!collapsed && <span className="font-bold text-slate-900 text-base tracking-tight">bynd-tracker</span>}
+        {!collapsed && <span className="font-bold text-slate-900 text-base tracking-tight">byt tracker</span>}
         {!collapsed && (
           <span className="ml-auto flex items-center gap-1 text-[10px] font-medium" title={connected ? 'Realtime connected' : 'Realtime reconnecting…'}>
             {connected ? <Wifi size={12} className="text-emerald-500" /> : <WifiOff size={12} className="text-amber-500" />}

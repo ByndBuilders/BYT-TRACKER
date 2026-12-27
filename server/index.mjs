@@ -221,7 +221,7 @@ route('POST', '/api/auth/signup', async (req, res, body) => {
   };
   db.users.push(user);
   if (team && !team.memberIds.includes(user.id)) team.memberIds.push(user.id);
-  notify(user.id, 'added_to_project', 'Welcome to bynd-tracker',
+  notify(user.id, 'added_to_project', 'Welcome to byt tracker',
     isFirstUser
       ? 'You created this workspace, so your account is the owner (cofounder). Create a team workspace, then invite the rest of the team by having them sign up.'
       : `Your ${safeRole === 'team_lead' ? 'team lead' : 'team member'} account is ready. You can view your dashboard and submit daily updates.`);
@@ -726,7 +726,7 @@ route('POST', '/api/users', async (req, res, body, user) => {
     if (!team.leadId && newUser.role === 'team_lead') team.leadId = newUser.id;
     activity(user.id, 'collaboration', `${user.name} set up the ${team.name} department`, team.id);
   }
-  notify(newUser.id, 'added_to_project', 'Welcome to bynd-tracker',
+  notify(newUser.id, 'added_to_project', 'Welcome to byt tracker',
     `${user.name} created your account. Sign in with your email and the password they gave you.`);
   activity(user.id, 'general', `${user.name} added ${newUser.name} to the organization`, newUser.id);
   await persist(); broadcastSnapshot();

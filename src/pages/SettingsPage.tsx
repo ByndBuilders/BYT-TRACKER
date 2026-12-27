@@ -18,7 +18,7 @@ const SettingsPage: React.FC = () => {
   const [designation, setDesignation] = useState(currentUser?.designation || '');
   const [saved, setSaved] = useState(false);
 
-  const [companyName, setCompanyName] = useState('bynd-tracker');
+  const [companyName, setCompanyName] = useState('byt tracker');
   const [companyTagline, setCompanyTagline] = useState('The startup work operating system.');
 
   const [notifPrefs, setNotifPrefs] = useState({

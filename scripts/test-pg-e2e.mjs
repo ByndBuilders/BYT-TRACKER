@@ -225,6 +225,12 @@ try {
   r = await call('/api/bootstrap', { token: ct });
   check('the CTO is in the directory the leadership chart reads', (r.data.users || []).some((u) => u.designation === 'CTO' && u.role === 'ceo'));
 
+  // The product is called byt tracker; the repo, package and domains keep their names.
+  r = await call('/api/auth/login', { method: 'POST', body: { email: 'meera.cto@bynd.dev', password: 'secret123' } });
+  const newAccountToken = r.data.token;
+  r = await call('/api/bootstrap', { token: newAccountToken });
+  check('a new account is welcomed to byt tracker', (r.data.notifications || []).some((n) => n.title === 'Welcome to byt tracker'));
+
   // ── report flow ──
   r = await call('/api/reports', { method: 'POST', token: ut, body: { workedOn: 'Push notifications', accomplishments: 'Wired APNs', taskIds: [taskId], hoursSpent: 6.5 } });
   check('employee submits a daily report', r.status === 200 && !!r.data.report?.id, r.data.error || '');
