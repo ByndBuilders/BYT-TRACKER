@@ -150,22 +150,6 @@ export const TaskCreateModal: React.FC<TaskCreateModalProps> = ({ open, onClose,
       }
     >
       <form id="task-form" onSubmit={handleSubmit} className="space-y-5">
-        <Input
-          label="Task Title *"
-          placeholder="e.g., Rebuild authentication service"
-          value={title}
-          onChange={e => setTitle(e.target.value)}
-          error={errors.title}
-        />
-
-        <Textarea
-          label="Detailed Description"
-          placeholder="Describe the task in detail, including requirements and expected outcomes..."
-          rows={4}
-          value={description}
-          onChange={e => setDescription(e.target.value)}
-        />
-
         <div className="space-y-4">
           <Select
             label="Department *"
@@ -229,6 +213,24 @@ export const TaskCreateModal: React.FC<TaskCreateModalProps> = ({ open, onClose,
             </p>
           </div>
         )}
+
+        {/* Where the task itself goes: structure first, then the work. */}
+        <Input
+          label="Task Title *"
+          placeholder="e.g., Rebuild authentication service"
+          value={title}
+          onChange={e => setTitle(e.target.value)}
+          error={errors.title}
+        />
+
+        <Textarea
+          label="Detailed Description"
+          placeholder="Describe the task in detail, including requirements and expected outcomes..."
+          rows={4}
+          value={description}
+          onChange={e => setDescription(e.target.value)}
+        />
+
 
         {/* Assignees */}
         <div>
