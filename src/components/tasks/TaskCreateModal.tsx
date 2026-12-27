@@ -204,20 +204,28 @@ export const TaskCreateModal: React.FC<TaskCreateModalProps> = ({ open, onClose,
           </div>
         </div>
 
-        {/* Part of an existing task in the same project */}
-        {projectId && projectTasks.length > 0 && (
+        {/* Part of an existing task in the same project. Always shown once a department is
+            picked, so it is never invisible just because the project is still empty. */}
+        {department && (
           <div>
             <Select
               label="Part of an existing task (optional)"
               value={parentTaskId}
+              disabled={!projectId || projectTasks.length === 0}
               onChange={e => setParentTaskId(e.target.value)}
-              options={[
-                { value: '', label: 'No — this is a task of its own' },
-                ...projectTasks.map(t => ({ value: t.id, label: t.title })),
-              ]}
+              options={projectTasks.length
+                ? [
+                    { value: '', label: 'No — this is a task of its own' },
+                    ...projectTasks.map(t => ({ value: t.id, label: t.title })),
+                  ]
+                : [{ value: '', label: projectId ? 'This project has no tasks yet' : 'Pick a project above first' }]}
             />
             <p className="text-xs text-slate-400 mt-1">
-              The tasks you planned when creating this project are listed here. Pick one and this becomes a piece of it.
+              {!projectId
+                ? 'Pick a project above and the tasks already in it are listed here.'
+                : projectTasks.length === 0
+                  ? 'This project has no tasks yet. Add some from the project page and they will show up here.'
+                  : 'The tasks in this project are listed here. Pick one and this becomes a piece of it.'}
             </p>
           </div>
         )}

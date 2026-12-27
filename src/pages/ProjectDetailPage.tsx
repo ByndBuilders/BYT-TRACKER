@@ -91,7 +91,8 @@ const ProjectDetailPage: React.FC = () => {
       </button>
 
       {/* Header */}
-      <div>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
         <div className="flex items-center gap-2 flex-wrap mb-2">
           {project.isCrossTeam && (
             <span className="flex items-center gap-1 px-2.5 py-0.5 bg-violet-50 text-violet-600 rounded-full text-xs font-semibold">
@@ -104,6 +105,12 @@ const ProjectDetailPage: React.FC = () => {
         </div>
         <h1 className="text-2xl font-bold text-slate-900">{project.title}</h1>
         <p className="text-sm text-slate-500 mt-1">{project.description}</p>
+        </div>
+        {canAddTasks && (
+          <button onClick={() => setAddTasksOpen(true)} className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition-colors shadow-sm flex-shrink-0">
+            <Plus size={15} /> Add tasks
+          </button>
+        )}
       </div>
 
       {/* Meta cards */}
