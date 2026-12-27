@@ -451,14 +451,17 @@ const EmployeesPage: React.FC = () => {
     [users, currentUser, search, deptFilter]
   );
 
-  // Cofounders are the leadership layer: CEO at the top, the rest of the C-suite under them.
-  const leadership = useMemo(
-    () => scoped.filter(u => u.role === 'ceo')
+  // Cofounders are the leadership layer. The founder's account is the first one created
+  // (it owns the workspace), so that person sits on top and the rest of the C-suite hangs
+  // under them, ordered by title: CTO, CFO, CMO, COO, then anyone else.
+  const leadership = useMemo(() => scoped.filter(u => u.role === 'ceo'), [scoped]);
+  const topLeader = leadership.length > 1 ? leadership[0] : undefined;
+  const otherLeaders = useMemo(
+    () => (topLeader ? leadership.filter(u => u.id !== topLeader.id) : leadership)
+      .slice()
       .sort((a, b) => leadershipRank(a) - leadershipRank(b) || a.name.localeCompare(b.name)),
-    [scoped]
+    [leadership, topLeader]
   );
-  const topLeader = leadership.length > 1 ? leadership.find(u => leadershipRank(u) === 0) : undefined;
-  const otherLeaders = topLeader ? leadership.filter(u => u.id !== topLeader.id) : leadership;
 
   // Everyone else, grouped by department, with that department's lead first.
   const departments = useMemo(() => {
