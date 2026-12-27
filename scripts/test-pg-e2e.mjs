@@ -214,6 +214,9 @@ try {
   check('a non-cofounder can still request changes', r.status === 200 && r.data.report?.status === 'changes_requested', r.data.error || '');
 
   // ── resubmitting after changes were requested ──
+  r = await call(`/api/users/${uid}`, { method: 'PATCH', token: ut, body: { active: false } });
+  check('nobody can deactivate their own account', r.status === 403, `${r.status} ${r.data.error || ''}`);
+
   r = await call(`/api/reports/${reportId}/resubmit`, { method: 'POST', token: ct, body: { report: { workedOn: 'not mine', accomplishments: 'not mine' } } });
   check('only the author can resubmit a report', r.status === 403, `${r.status} ${r.data.error || ''}`);
 

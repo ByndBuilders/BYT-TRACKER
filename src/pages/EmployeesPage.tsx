@@ -328,11 +328,12 @@ const PersonCard: React.FC<{
   reports: DailyReport[];
   users: User[];
   canManage: boolean;
+  isSelf?: boolean;
   lead?: boolean;
   onOpen: () => void;
   onEdit: () => void;
   onToggleActive: () => void;
-}> = ({ u, tasks, reports, users, canManage, lead, onOpen, onEdit, onToggleActive }) => {
+}> = ({ u, tasks, reports, users, canManage, isSelf, lead, onOpen, onEdit, onToggleActive }) => {
   const assigned = tasks.filter(t => t.assigneeIds.includes(u.id));
   const completed = assigned.filter(t => t.status === 'completed');
   const reportCount = reports.filter(r => r.employeeId === u.id && !r.isDraft).length;
@@ -367,10 +368,12 @@ const PersonCard: React.FC<{
             <button onClick={onEdit} className="flex items-center gap-1.5 flex-1 justify-center px-3 py-1.5 bg-slate-100 text-slate-700 rounded-lg text-xs font-medium hover:bg-slate-200 transition-colors">
               <Pencil size={12} /> Edit
             </button>
-            <button onClick={onToggleActive} className={cn('flex items-center gap-1.5 flex-1 justify-center px-3 py-1.5 rounded-lg text-xs font-medium transition-colors',
-              u.active ? 'bg-red-50 text-red-600 hover:bg-red-100' : 'bg-emerald-50 text-emerald-600 hover:bg-emerald-100')}>
-              <ShieldOff size={12} /> {u.active ? 'Deactivate' : 'Reactivate'}
-            </button>
+            {!isSelf && (
+              <button onClick={onToggleActive} className={cn('flex items-center gap-1.5 flex-1 justify-center px-3 py-1.5 rounded-lg text-xs font-medium transition-colors',
+                u.active ? 'bg-red-50 text-red-600 hover:bg-red-100' : 'bg-emerald-50 text-emerald-600 hover:bg-emerald-100')}>
+                <ShieldOff size={12} /> {u.active ? 'Deactivate' : 'Reactivate'}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -383,10 +386,11 @@ const LeaderCard: React.FC<{
   u: User;
   users: User[];
   canManage: boolean;
+  isSelf?: boolean;
   onOpen: () => void;
   onEdit: () => void;
   onToggleActive: () => void;
-}> = ({ u, users, canManage, onOpen, onEdit, onToggleActive }) => {
+}> = ({ u, users, canManage, isSelf, onOpen, onEdit, onToggleActive }) => {
   const manager = users.find(x => x.id === u.managerId);
   return (
     <div className="w-full max-w-xs">
@@ -414,10 +418,12 @@ const LeaderCard: React.FC<{
               <button onClick={onEdit} className="flex items-center gap-1.5 flex-1 justify-center px-3 py-1.5 bg-slate-100 text-slate-700 rounded-lg text-xs font-medium hover:bg-slate-200 transition-colors">
                 <Pencil size={12} /> Edit
               </button>
-              <button onClick={onToggleActive} className={cn('flex items-center gap-1.5 flex-1 justify-center px-3 py-1.5 rounded-lg text-xs font-medium transition-colors',
-                u.active ? 'bg-red-50 text-red-600 hover:bg-red-100' : 'bg-emerald-50 text-emerald-600 hover:bg-emerald-100')}>
-                <ShieldOff size={12} /> {u.active ? 'Deactivate' : 'Reactivate'}
-              </button>
+              {!isSelf && (
+                <button onClick={onToggleActive} className={cn('flex items-center gap-1.5 flex-1 justify-center px-3 py-1.5 rounded-lg text-xs font-medium transition-colors',
+                  u.active ? 'bg-red-50 text-red-600 hover:bg-red-100' : 'bg-emerald-50 text-emerald-600 hover:bg-emerald-100')}>
+                  <ShieldOff size={12} /> {u.active ? 'Deactivate' : 'Reactivate'}
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -496,7 +502,7 @@ const EmployeesPage: React.FC = () => {
   const isCEO = currentUser.role === 'ceo';
 
   const cardProps = (u: User, lead?: boolean) => ({
-    u, tasks, reports, users, canManage: isCEO, lead,
+    u, tasks, reports, users, canManage: isCEO, isSelf: u.id === currentUser.id, lead,
     onOpen: () => navigate(`/employees/${u.id}`),
     onEdit: () => { setEditing(u); setFormOpen(true); },
     onToggleActive: () => setConfirmDeactivate(u),
@@ -551,7 +557,7 @@ const EmployeesPage: React.FC = () => {
                 {topLeader ? (
                   <>
                     <div className="flex justify-center">
-                      <LeaderCard u={topLeader} users={users} canManage={isCEO} onOpen={() => navigate(`/employees/${topLeader.id}`)} onEdit={() => { setEditing(topLeader); setFormOpen(true); }} onToggleActive={() => setConfirmDeactivate(topLeader)} />
+                      <LeaderCard u={topLeader} users={users} canManage={isCEO} isSelf={topLeader.id === currentUser.id} onOpen={() => navigate(`/employees/${topLeader.id}`)} onEdit={() => { setEditing(topLeader); setFormOpen(true); }} onToggleActive={() => setConfirmDeactivate(topLeader)} />
                     </div>
                     {otherLeaders.length > 0 && (
                       <>
@@ -561,7 +567,7 @@ const EmployeesPage: React.FC = () => {
                           {otherLeaders.map(u => (
                             <div key={u.id} className="flex flex-col items-center">
                               <div className="w-px h-5 bg-slate-200" />
-                              <LeaderCard u={u} users={users} canManage={isCEO} onOpen={() => navigate(`/employees/${u.id}`)} onEdit={() => { setEditing(u); setFormOpen(true); }} onToggleActive={() => setConfirmDeactivate(u)} />
+                              <LeaderCard u={u} users={users} canManage={isCEO} isSelf={u.id === currentUser.id} onOpen={() => navigate(`/employees/${u.id}`)} onEdit={() => { setEditing(u); setFormOpen(true); }} onToggleActive={() => setConfirmDeactivate(u)} />
                             </div>
                           ))}
                         </div>
@@ -571,7 +577,7 @@ const EmployeesPage: React.FC = () => {
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
                     {leadership.map(u => (
-                      <LeaderCard key={u.id} u={u} users={users} canManage={isCEO} onOpen={() => navigate(`/employees/${u.id}`)} onEdit={() => { setEditing(u); setFormOpen(true); }} onToggleActive={() => setConfirmDeactivate(u)} />
+                      <LeaderCard key={u.id} u={u} users={users} canManage={isCEO} isSelf={u.id === currentUser.id} onOpen={() => navigate(`/employees/${u.id}`)} onEdit={() => { setEditing(u); setFormOpen(true); }} onToggleActive={() => setConfirmDeactivate(u)} />
                     ))}
                   </div>
                 )}
