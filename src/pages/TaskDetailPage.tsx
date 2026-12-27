@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   ArrowLeft, Calendar, Clock, User, FolderKanban, MessageSquare,
-  Paperclip, Link2, Send, History, ShieldOff, Lock, CheckCircle2, FileText
+  Paperclip, Link2, Send, History, ShieldOff, Lock, CheckCircle2, FileText,
+  Plus, LifeBuoy, CornerDownRight, ListTodo
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useApp } from '../context/AppContext';
@@ -11,14 +12,16 @@ import { Card, CardHeader } from '../components/ui/Card';
 import { Avatar } from '../components/ui/Avatar';
 import { EmptyState } from '../components/ui/EmptyState';
 import { PriorityBadge, StatusBadge, OverdueBadge } from '../components/tasks/TaskBits';
+import { Modal } from '../components/ui/Modal';
+import { Button } from '../components/ui/Button';
 import { statusConfig } from '../utils/helpers';
 import { cn, formatDate, daysUntil, timeAgo, generateId, formatEstimate } from '../utils/helpers';
-import type { TaskStatus, TaskPriority } from '../types';
+import type { TaskStatus, TaskPriority, TicketKind } from '../types';
 
 const TaskDetailPage: React.FC = () => {
   const { taskId } = useParams<{ taskId: string }>();
   const { currentUser } = useAuth();
-  const { tasks, users, projects, reports, updateTask, addTaskComment } = useApp();
+  const { tasks, users, projects, reports, tickets, updateTask, addTaskComment, raiseTicket, updateTicket } = useApp();
   const navigate = useNavigate();
 
   const [comment, setComment] = useState('');
@@ -55,7 +58,36 @@ const TaskDetailPage: React.FC = () => {
       : [...task.assigneeIds, id];
     updateTask(task.id, { assigneeIds: next });
   };
+  const [requestOpen, setRequestOpen] = useState(false);
+  const [reqKind, setReqKind] = useState<TicketKind>('access');
+  const [reqTitle, setReqTitle] = useState('');
+  const [reqDetails, setReqDetails] = useState('');
+  const [reqError, setReqError] = useState('');
+  const [reqSaving, setReqSaving] = useState(false);
+
+  const taskTickets = tickets.filter(t => t.taskId === task.id)
+    .slice()
+    .sort((a, b) => (a.status === b.status ? +new Date(b.createdAt) - +new Date(a.createdAt) : a.status === 'open' ? -1 : 1));
+
+  const sendRequest = async () => {
+    if (!reqTitle.trim()) { setReqError('Say what you need in a line.'); return; }
+    setReqSaving(true);
+    setReqError('');
+    try {
+      const made = await raiseTicket({ taskId: task.id, title: reqTitle.trim(), details: reqDetails.trim(), kind: reqKind });
+      if (!made) throw new Error('The request could not be raised.');
+      setRequestOpen(false);
+      setReqTitle(''); setReqDetails(''); setReqKind('access');
+    } catch (err: any) {
+      setReqError(err?.message || 'The request could not be raised.');
+    } finally {
+      setReqSaving(false);
+    }
+  };
+
   const project = projects.find(p => p.id === task.projectId);
+  const parentTask = task.parentTaskId ? tasks.find(t => t.id === task.parentTaskId) : undefined;
+  const subTasks = tasks.filter(t => t.parentTaskId === task.id);
   const relatedReports = reports.filter(r => r.taskIds.includes(task.id) && !r.isDraft);
   const editable = canEditTask(currentUser, task);
   const canUpdateStatus = canUpdateTaskStatus(currentUser, task);
@@ -107,6 +139,11 @@ const TaskDetailPage: React.FC = () => {
           </div>
           <h1 className="text-2xl font-bold text-slate-900">{task.title}</h1>
           <p className="text-sm text-slate-500 mt-1">{task.department} · {task.category} · created by {creator?.name}</p>
+          {parentTask && (
+            <button onClick={() => navigate(`/tasks/${parentTask.id}`)} className="mt-1.5 flex items-center gap-1.5 text-xs text-indigo-600 hover:text-indigo-800 hover:underline">
+              <CornerDownRight size={12} /> Part of: {parentTask.title}
+            </button>
+          )}
         </div>
 
         {/* Status changer */}
@@ -219,6 +256,72 @@ const TaskDetailPage: React.FC = () => {
                 />
                 <button onClick={addReferenceLink} className="px-3 py-1.5 bg-slate-100 text-slate-700 rounded-lg text-sm font-medium hover:bg-slate-200 transition-colors">Add link</button>
               </div>
+            </div>
+          </Card>
+
+          {/* Pieces of this task */}
+          {subTasks.length > 0 && (
+            <Card>
+              <CardHeader><h2 className="font-semibold text-slate-900 flex items-center gap-2"><ListTodo size={16} /> Parts of this task</h2></CardHeader>
+              <div className="divide-y divide-slate-50">
+                {subTasks.map(st => (
+                  <div key={st.id} onClick={() => navigate(`/tasks/${st.id}`)} className="flex items-center justify-between gap-3 px-5 py-2.5 hover:bg-slate-50 cursor-pointer transition-colors">
+                    <p className="text-sm text-slate-700 truncate">{st.title}</p>
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      <StatusBadge status={st.status} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
+
+          {/* Requests raised on this task */}
+          <Card>
+            <CardHeader className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-semibold text-slate-900 flex items-center gap-2"><LifeBuoy size={16} /> Requests</h2>
+                <p className="text-xs text-slate-400 mt-0.5">Need server access, information or something unblocked? Raise it here. It goes to whoever created the task, the department lead and the cofounders.</p>
+              </div>
+              <button onClick={() => setRequestOpen(true)} className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 text-white rounded-lg text-xs font-medium hover:bg-indigo-700 transition-colors flex-shrink-0">
+                <Plus size={13} /> Raise a request
+              </button>
+            </CardHeader>
+            <div className="divide-y divide-slate-50">
+              {taskTickets.length === 0 && <p className="px-5 py-4 text-sm text-slate-400">Nothing raised on this task yet.</p>}
+              {taskTickets.map(tk => {
+                const raiser = users.find(u => u.id === tk.raisedBy);
+                const resolver = users.find(u => u.id === tk.resolvedBy);
+                return (
+                  <div key={tk.id} className="px-5 py-3.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wide bg-slate-100 text-slate-600">
+                            {tk.kind}
+                          </span>
+                          <p className="text-sm font-semibold text-slate-800">{tk.title}</p>
+                          <span className={cn('px-2 py-0.5 rounded-full text-[11px] font-medium',
+                            tk.status === 'open' ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700')}>
+                            {tk.status === 'open' ? 'Open' : 'Resolved'}
+                          </span>
+                        </div>
+                        {tk.details && <p className="text-sm text-slate-600 mt-1 whitespace-pre-line">{tk.details}</p>}
+                        <p className="text-xs text-slate-400 mt-1">
+                          Raised by {raiser?.name || 'someone'} · {timeAgo(tk.createdAt)}
+                          {tk.status === 'resolved' && resolver ? ` · resolved by ${resolver.name}` : ''}
+                          {tk.resolutionNote ? ` · ${tk.resolutionNote}` : ''}
+                        </p>
+                      </div>
+                      {tk.status === 'open' && (
+                        <button onClick={() => updateTicket(tk.id, { status: 'resolved' })} className="px-3 py-1.5 bg-emerald-50 text-emerald-700 rounded-lg text-xs font-medium hover:bg-emerald-100 transition-colors flex-shrink-0">
+                          Mark resolved
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </Card>
 
@@ -373,6 +476,37 @@ const TaskDetailPage: React.FC = () => {
           )}
         </div>
       </div>
+      <Modal open={requestOpen} onClose={() => setRequestOpen(false)} title="Raise a request" size="md"
+        footer={<><Button variant="secondary" onClick={() => setRequestOpen(false)}>Cancel</Button><Button onClick={sendRequest} loading={reqSaving}>Raise it</Button></>}>
+        <div className="space-y-4">
+          <p className="text-sm text-slate-500">On <span className="font-medium text-slate-700">{task.title}</span>. This is for something you need from someone else, not work of your own.</p>
+          <div>
+            <label className="text-sm font-medium text-slate-700">What kind of request?</label>
+            <div className="flex flex-wrap gap-2 mt-1.5">
+              {([['access', 'Access'], ['information', 'Information'], ['blocker', 'Blocker'], ['other', 'Other']] as const).map(([value, label]) => (
+                <button key={value} type="button" onClick={() => setReqKind(value)}
+                  className={cn('px-3 py-1.5 rounded-full text-sm font-medium border transition-colors',
+                    reqKind === value ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200 hover:border-indigo-300')}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <label className="text-sm font-medium text-slate-700">What do you need? *</label>
+            <input value={reqTitle} onChange={e => { setReqTitle(e.target.value); setReqError(''); }}
+              placeholder="e.g., Server access for the Sumrun website"
+              className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm mt-1 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+          <div>
+            <label className="text-sm font-medium text-slate-700">Anything else they should know?</label>
+            <textarea value={reqDetails} onChange={e => setReqDetails(e.target.value)} rows={3}
+              placeholder="Which server, what for, and by when."
+              className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm mt-1 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none" />
+          </div>
+          {reqError && <p className="text-xs text-red-600">{reqError}</p>}
+        </div>
+      </Modal>
     </div>
   );
 };

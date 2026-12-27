@@ -233,8 +233,13 @@ const ProjectDetailPage: React.FC = () => {
             {visibleProjectTasks.map(t => (
               <div key={t.id} onClick={() => navigate(`/tasks/${t.id}`)} className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-slate-50 cursor-pointer transition-colors">
                 <div className="min-w-0">
-                  <p className="text-sm font-medium text-slate-800 truncate">{t.title}</p>
-                  <p className="text-xs text-slate-400">{t.department} · due {formatDate(t.deadline)}</p>
+                  <p className="text-sm font-medium text-slate-800 truncate">
+                    {t.parentTaskId && <span className="text-slate-300 mr-1">↳</span>}{t.title}
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    {t.department} · due {formatDate(t.deadline)}
+                    {t.parentTaskId ? ` · part of ${pTasks.find(x => x.id === t.parentTaskId)?.title || 'a task'}` : ''}
+                  </p>
                 </div>
                 <div className="flex items-center gap-2 flex-shrink-0">
                   {canManageTaskRow(t) ? (

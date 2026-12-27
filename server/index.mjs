@@ -35,12 +35,42 @@ function verifyPassword(password, salt, hash) {
   const { hash: candidate } = hashPassword(password, salt);
   return crypto.timingSafeEqual(Buffer.from(candidate, 'hex'), Buffer.from(hash, 'hex'));
 }
+// ─── Outbound email ────────────────────────────────────────────────────────────
+// One provider, one key. With no key nothing is sent and the caller is told so.
+const RESEND_API_KEY = process.env.RESEND_API_KEY || '';
+const EMAIL_FROM = process.env.EMAIL_FROM || 'byt tracker <onboarding@resend.dev>';
+const escapeHtml = (v) => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+async function emailTaskAssigned(task, assigneeIds, actor) {
+  if (!RESEND_API_KEY) return { sent: 0, skipped: 'no_email_configured' };
+  const people = assigneeIds.map(id => findUser(id)).filter(Boolean);
+  let sent = 0;
+  for (const person of people) {
+    try {
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          from: EMAIL_FROM,
+          to: [person.email],
+          subject: `New task: ${task.title}`,
+          html: `<p>${escapeHtml(actor.name)} assigned you a task in byt tracker.</p>`
+            + `<p><strong>${escapeHtml(task.title)}</strong><br/>${escapeHtml(task.department)} · due ${escapeHtml(task.deadline)}</p>`
+            + `<p>${escapeHtml(task.description)}</p>`,
+        }),
+      });
+      if (res.ok) sent += 1;
+    } catch { /* counted as not sent */ }
+  }
+  return { sent, skipped: sent < people.length ? 'some_failed' : undefined };
+}
+
 const initials = (name) => name.trim().split(/\s+/).map(w => w[0]).join('').toUpperCase().slice(0, 2);
 
 // ─── Store ────────────────────────────────────────────────────────────────────
 let db = {
   users: [], tokens: {}, teams: [], tasks: [], projects: [],
-  reports: [], notifications: [], activityFeed: [],
+  reports: [], tickets: [], notifications: [], activityFeed: [],
 };
 
 const store = await openStore({ jsonPath: DB_FILE });
@@ -113,6 +143,7 @@ function snapshotFor(userId) {
     tasks: db.tasks,
     projects: db.projects,
     reports: db.reports,
+    tickets: db.tickets,
     notifications: db.notifications.filter(n => n.userId === userId),
     activityFeed: db.activityFeed,
     me: me ? sanitizeUser(me) : null,
@@ -288,8 +319,16 @@ function canManageTask(user, task) {
 route('POST', '/api/tasks', async (req, res, body, user) => {
   if (!user) return send(res, 401, { error: 'Not signed in.' });
   if (user.role === 'employee') return send(res, 403, { error: 'Only cofounders and team leads can create tasks.' });
-  const { title, description, department, projectId, assigneeIds, priority, startDate, deadline, estimatedHours, category, referenceLinks, instructions } = body;
+  const { title, description, department, projectId, assigneeIds, priority, startDate, deadline, estimatedHours, category, referenceLinks, instructions, parentTaskId, emailAssignees } = body;
   if (!title || !deadline || !department) return send(res, 400, { error: 'Title, department and deadline are required.' });
+  // A sub-task is a piece of a bigger task, so it has to live in the same project.
+  let parent = null;
+  if (parentTaskId) {
+    parent = db.tasks.find(t => t.id === parentTaskId);
+    if (!parent) return send(res, 400, { error: 'That parent task no longer exists.' });
+    if (parent.projectId && projectId && parent.projectId !== projectId)
+      return send(res, 400, { error: 'A sub-task has to sit in the same project as the task it belongs to.' });
+  }
   if (user.role === 'team_lead' && department !== user.department)
     return send(res, 403, { error: 'Team leads can only create tasks for their own department.' });
   const assignees = Array.isArray(assigneeIds) ? assigneeIds.filter(id => findUser(id)) : [];
@@ -299,7 +338,8 @@ route('POST', '/api/tasks', async (req, res, body, user) => {
   const task = {
     id: uid('task'), title: String(title).trim(),
     description: String(description || 'No description provided.'),
-    department, projectId: projectId || undefined,
+    department, projectId: projectId || parent?.projectId || undefined,
+    parentTaskId: parent ? parent.id : undefined,
     assigneeIds: assignees, creatorId: user.id,
     // Priority is set by cofounders only; everyone else gets the default.
     priority: user.role === 'ceo' ? (priority || 'medium') : 'medium', status: 'todo',
@@ -314,8 +354,10 @@ route('POST', '/api/tasks', async (req, res, body, user) => {
   activity(user.id, 'task_update', `${user.name} created task "${task.title}"`, task.id);
   assignees.forEach(id => id !== user.id && notify(id, 'task_assigned', 'New task assigned',
     `${user.name} assigned you "${task.title}". Deadline: ${task.deadline}.`, { id: task.id, type: 'task' }));
+  // The mail is opt-in per task, and only goes out when a sender is configured.
+  const email = emailAssignees ? await emailTaskAssigned(task, assignees, user) : undefined;
   await persist(); broadcastSnapshot();
-  send(res, 200, { task, snapshot: snapshotFor(user.id) });
+  send(res, 200, { task, email, snapshot: snapshotFor(user.id) });
 });
 
 route('PATCH', '/api/tasks/:id', async (req, res, body, user, _token, params) => {
@@ -329,7 +371,12 @@ route('PATCH', '/api/tasks/:id', async (req, res, body, user, _token, params) =>
   if ('priority' in body && body.priority !== task.priority && user.role !== 'ceo')
     return send(res, 403, { error: 'Only cofounders can set a task priority.' });
   // Closing a task is a cofounder's call: anyone else's Completed lands In Review.
-  const askedForCompletion = body.status === 'completed' && user.role !== 'ceo';
+  // Marking work complete sends it for review, whoever is doing it: a cofounder's own
+  // task is not special, because that made the task look finished the moment the person
+  // working on it said so. The only way into Completed is a cofounder closing a task
+  // that is already In Review.
+  const closingForReal = body.status === 'completed' && task.status === 'in_review' && user.role === 'ceo';
+  const askedForCompletion = body.status === 'completed' && !closingForReal;
   if (askedForCompletion) body.status = 'in_review';
   const restricted = ['deadline', 'assigneeIds', 'department', 'projectId'];
   for (const key of restricted) {
@@ -338,7 +385,7 @@ route('PATCH', '/api/tasks/:id', async (req, res, body, user, _token, params) =>
   const before = { status: task.status, priority: task.priority, deadline: task.deadline };
   const beforeAssignees = [...task.assigneeIds];
   ['title', 'description', 'status', 'priority', 'deadline', 'startDate', 'estimatedHours',
-   'category', 'referenceLinks', 'attachments', 'instructions', 'assigneeIds', 'projectId'].forEach(k => {
+   'category', 'referenceLinks', 'attachments', 'instructions', 'assigneeIds', 'projectId', 'parentTaskId'].forEach(k => {
     if (k in body) task[k] = body[k];
   });
   task.updatedAt = now();
@@ -557,6 +604,23 @@ route('PATCH', '/api/reports/:id', async (req, res, body, user, _token, params) 
   send(res, 200, { report, snapshot: snapshotFor(user.id) });
 });
 
+// Remove a report. A cofounder can remove anyone's (a test row, a duplicate); the author
+// can remove their own draft.
+route('DELETE', '/api/reports/:id', async (req, res, body, user, _token, params) => {
+  if (!user) return send(res, 401, { error: 'Not signed in.' });
+  const index = db.reports.findIndex(x => x.id === params.id);
+  if (index < 0) return send(res, 404, { error: 'Report not found.' });
+  const report = db.reports[index];
+  const ownDraft = report.employeeId === user.id && report.isDraft;
+  if (user.role !== 'ceo' && !ownDraft)
+    return send(res, 403, { error: 'Only a cofounder can delete a report.' });
+  const employee = findUser(report.employeeId);
+  db.reports.splice(index, 1);
+  activity(user.id, 'submission', `${user.name} deleted a daily report from ${employee?.name || 'an employee'}`, report.id);
+  await persist(); broadcastSnapshot();
+  send(res, 200, { ok: true, snapshot: snapshotFor(user.id) });
+});
+
 // The author's way back in. After a cofounder requests changes the report is locked
 // to review; this is how the person edits it and sends it for review again. A draft
 // takes the same path when they finish it.
@@ -605,6 +669,72 @@ route('POST', '/api/reports/:id/resubmit', async (req, res, body, user, _token, 
   if (user.managerId && user.managerId !== user.id) notify(user.managerId, 'report_submitted', title, line, { id: report.id, type: 'report' });
   await persist(); broadcastSnapshot();
   send(res, 200, { report, snapshot: snapshotFor(user.id) });
+});
+
+// ─── Requests (a ticket raised from a task) ────────────────────────────────────
+// "Zoro needs server access on the Sumrun site" is not a task of its own, so it becomes
+// a request attached to the task it is blocking, routed to whoever can answer it.
+route('POST', '/api/tickets', async (req, res, body, user) => {
+  if (!user) return send(res, 401, { error: 'Not signed in.' });
+  const { taskId, title, details, kind } = body;
+  if (!title || !String(title).trim()) return send(res, 400, { error: 'Say what you need in a line.' });
+  const task = taskId ? db.tasks.find(t => t.id === taskId) : null;
+  if (taskId && !task) return send(res, 404, { error: 'Task not found.' });
+  const ticket = {
+    id: uid('tkt'),
+    taskId: task ? task.id : undefined,
+    projectId: task ? task.projectId : undefined,
+    raisedBy: user.id,
+    title: String(title).trim(),
+    details: String(details || '').trim(),
+    kind: ['access', 'information', 'blocker', 'other'].includes(kind) ? kind : 'other',
+    status: 'open',
+    createdAt: now(),
+  };
+  db.tickets.unshift(ticket);
+  activity(user.id, 'collaboration',
+    `${user.name} raised a request${task ? ` on "${task.title}"` : ''}: ${ticket.title}`, ticket.id);
+  // Whoever can actually answer it: the person who made the task, the department lead, cofounders.
+  const recipients = new Set();
+  if (task) {
+    if (task.creatorId) recipients.add(task.creatorId);
+    const lead = deptLead(task.department);
+    if (lead) recipients.add(lead.id);
+  }
+  cofounders().forEach(cf => recipients.add(cf.id));
+  recipients.delete(user.id);
+  recipients.forEach(id => notify(id, 'task_update', 'New request',
+    `${user.name} raised "${ticket.title}"${task ? ` on "${task.title}"` : ''}.`, { id: ticket.id, type: 'ticket' }));
+  await persist(); broadcastSnapshot();
+  send(res, 200, { ticket, snapshot: snapshotFor(user.id) });
+});
+
+route('PATCH', '/api/tickets/:id', async (req, res, body, user, _token, params) => {
+  if (!user) return send(res, 401, { error: 'Not signed in.' });
+  const ticket = db.tickets.find(t => t.id === params.id);
+  if (!ticket) return send(res, 404, { error: 'Request not found.' });
+  const task = ticket.taskId ? db.tasks.find(t => t.id === ticket.taskId) : null;
+  const canClose = user.role === 'ceo' || ticket.raisedBy === user.id
+    || (task && (task.creatorId === user.id || (user.role === 'team_lead' && task.department === user.department)));
+  if (!canClose) return send(res, 403, { error: 'Only the person who raised this, a cofounder or the task owner can close it.' });
+  if (body.status) ticket.status = body.status === 'resolved' ? 'resolved' : 'open';
+  if ('resolutionNote' in body) ticket.resolutionNote = body.resolutionNote || undefined;
+  if (ticket.status === 'resolved') {
+    ticket.resolvedBy = user.id;
+    ticket.resolvedAt = now();
+  } else {
+    ticket.resolvedBy = undefined;
+    ticket.resolvedAt = undefined;
+  }
+  activity(user.id, 'collaboration', `${user.name} ${ticket.status === 'resolved' ? 'resolved' : 'reopened'} the request "${ticket.title}"`, ticket.id);
+  if (ticket.raisedBy !== user.id) {
+    notify(ticket.raisedBy, 'task_update',
+      ticket.status === 'resolved' ? 'Request resolved' : 'Request reopened',
+      `${user.name} ${ticket.status === 'resolved' ? 'resolved' : 'reopened'} your request "${ticket.title}".${ticket.resolutionNote ? ` ${ticket.resolutionNote}` : ''}`,
+      { id: ticket.id, type: 'ticket' });
+  }
+  await persist(); broadcastSnapshot();
+  send(res, 200, { ticket, snapshot: snapshotFor(user.id) });
 });
 
 // ─── Teams (workspaces) ────────────────────────────────────────────────────────

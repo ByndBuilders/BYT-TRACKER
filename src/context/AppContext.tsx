@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useCallback, useEffect, useRef } from 'react';
 import type {
   Task, DailyReport, Notification, Project, Team, User, ActivityEvent,
-  TaskPriority, TaskStatus, ReviewStatus,
+  TaskPriority, TaskStatus, ReviewStatus, Ticket, TicketKind, TicketStatus,
 } from '../types';
 import { api } from '../lib/api';
 import type { Snapshot } from '../lib/api';
@@ -11,6 +11,10 @@ export interface TaskInput {
   assigneeIds: string[]; priority?: TaskPriority; startDate?: string; deadline: string;
   estimatedHours?: number; category?: string; referenceLinks?: string[];
   instructions?: string;
+  /** A bigger task in the same project that this one is a piece of. */
+  parentTaskId?: string;
+  /** Mail the assignees about it, when a mail sender is configured. */
+  emailAssignees?: boolean;
 }
 
 export interface ProjectInput {
@@ -39,6 +43,7 @@ interface AppContextValue {
   // state
   tasks: Task[];
   reports: DailyReport[];
+  tickets: Ticket[];
   notifications: Notification[];
   projects: Project[];
   teams: Team[];
@@ -55,7 +60,7 @@ interface AppContextValue {
   markNotificationRead: (notifId: string) => Promise<void>;
   markAllNotificationsRead: (userId: string) => Promise<void>;
   // tasks
-  createTask: (input: TaskInput) => Promise<Task | null>;
+  createTask: (input: TaskInput) => Promise<{ task: Task; email?: { sent: number; skipped?: string } } | null>;
   updateTask: (id: string, patch: Partial<Task>) => Promise<void>;
   addTaskComment: (id: string, content: string) => Promise<void>;
   // projects
@@ -69,6 +74,10 @@ interface AppContextValue {
   /** Author edits their own report and sends it for review again after changes were requested. */
   resubmitReport: (id: string, input: ReportInput) => Promise<DailyReport | null>;
   reviewReport: (id: string, patch: { status?: ReviewStatus; feedback?: string }) => Promise<void>;
+  deleteReport: (id: string) => Promise<void>;
+  // requests raised from a task
+  raiseTicket: (input: { taskId?: string; title: string; details?: string; kind?: TicketKind }) => Promise<Ticket | null>;
+  updateTicket: (id: string, patch: { status?: TicketStatus; resolutionNote?: string }) => Promise<void>;
   // teams
   createTeam: (input: TeamInput) => Promise<Team | null>;
   updateTeam: (id: string, patch: Partial<Team>) => Promise<void>;
@@ -80,7 +89,7 @@ interface AppContextValue {
 }
 
 const emptySnapshot: Snapshot = {
-  users: [], teams: [], tasks: [], projects: [], reports: [], notifications: [], activityFeed: [], me: null,
+  users: [], teams: [], tasks: [], projects: [], reports: [], tickets: [], notifications: [], activityFeed: [], me: null,
 };
 
 const AppContext = createContext<AppContextValue>({} as AppContextValue);
@@ -98,6 +107,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       tasks: snapshot.tasks ?? [],
       projects: snapshot.projects ?? [],
       reports: snapshot.reports ?? [],
+      tickets: (snapshot.tickets ?? []) as Ticket[],
       notifications: snapshot.notifications ?? [],
       activityFeed: snapshot.activityFeed ?? [],
       me: snapshot.me ?? null,
@@ -146,8 +156,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // ── tasks ──
   const createTask = useCallback(async (input: TaskInput) => {
-    try { const res = await mutate('/api/tasks', 'POST', input); return res?.task ?? null; }
-    catch { return null; }
+    try {
+      const res = await mutate('/api/tasks', 'POST', input);
+      if (!res?.task) return null;
+      return { task: res.task as Task, email: res.email as { sent: number; skipped?: string } | undefined };
+    } catch { return null; }
   }, [mutate]);
 
   const updateTask = useCallback(async (id: string, patch: Partial<Task>) => {
@@ -193,6 +206,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try { await mutate(`/api/reports/${id}`, 'PATCH', patch); } catch {}
   }, [mutate]);
 
+  const deleteReport = useCallback(async (id: string) => {
+    await mutate(`/api/reports/${id}`, 'DELETE');
+  }, [mutate]);
+
+  // ── requests ──
+  const raiseTicket = useCallback(async (input: { taskId?: string; title: string; details?: string; kind?: TicketKind }) => {
+    const res = await mutate('/api/tickets', 'POST', input);
+    return res?.ticket ?? null;
+  }, [mutate]);
+
+  const updateTicket = useCallback(async (id: string, patch: { status?: TicketStatus; resolutionNote?: string }) => {
+    await mutate(`/api/tickets/${id}`, 'PATCH', patch);
+  }, [mutate]);
+
   // ── teams ──
   const createTeam = useCallback(async (input: TeamInput) => {
     try { const res = await mutate('/api/teams', 'POST', input); return res?.team ?? null; }
@@ -226,6 +253,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const value: AppContextValue = {
     tasks: state.tasks,
     reports: state.reports,
+    tickets: state.tickets,
     notifications: state.notifications,
     projects: state.projects,
     teams: state.teams,
@@ -236,7 +264,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     getNotificationsForUser, markNotificationRead, markAllNotificationsRead,
     createTask, updateTask, addTaskComment,
     createProject, addProjectTasks, updateProject, addProjectDiscussion,
-    submitReport, resubmitReport, reviewReport,
+    submitReport, resubmitReport, reviewReport, deleteReport,
+    raiseTicket, updateTicket,
     createTeam, updateTeam, deleteTeam,
     createUser, updateUser, resetPassword,
   };

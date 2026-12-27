@@ -19,6 +19,7 @@ export const COLLECTIONS = [
   ['tasks', 'tasks'],
   ['projects', 'projects'],
   ['reports', 'reports'],
+  ['tickets', 'tickets'],
   ['notifications', 'notifications'],
   ['activityFeed', 'activity_feed'],
 ];
@@ -37,6 +38,9 @@ create table if not exists projects (
   id text primary key, ord integer not null default 0, data jsonb not null,
   updated_at timestamptz not null default now());
 create table if not exists reports (
+  id text primary key, ord integer not null default 0, data jsonb not null,
+  updated_at timestamptz not null default now());
+create table if not exists tickets (
   id text primary key, ord integer not null default 0, data jsonb not null,
   updated_at timestamptz not null default now());
 create table if not exists notifications (

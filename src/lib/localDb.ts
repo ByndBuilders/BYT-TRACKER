@@ -3,7 +3,8 @@
  * Persists everything in localStorage. Mirrors the server's permission model.
  * When the real server is reachable, this module is never called.
  */
-import type { User, Team, Task, Project, DailyReport, Notification, ActivityEvent } from '../types';
+import type {
+  Ticket, User, Team, Task, Project, DailyReport, Notification, ActivityEvent } from '../types';
 
 const KEY = 'bynd_localdb';
 
@@ -28,13 +29,14 @@ interface LocalDB {
   tasks: Task[];
   projects: Project[];
   reports: DailyReport[];
+  tickets: Ticket[];
   notifications: Notification[];
   activityFeed: ActivityEvent[];
   tokens: Record<string, string>;
 }
 
 function emptyDb(): LocalDB {
-  return { users: [], teams: [], tasks: [], projects: [], reports: [], notifications: [], activityFeed: [], tokens: {} };
+  return { users: [], teams: [], tasks: [], projects: [], reports: [], tickets: [], notifications: [], activityFeed: [], tokens: {} };
 }
 
 function load(): LocalDB {
@@ -76,7 +78,7 @@ function sanitize(u: LocalDB['users'][0]): User {
 type ApiResponse = { status: number; data: any };
 type Snap = {
   users: User[]; teams: Team[]; tasks: Task[]; projects: Project[];
-  reports: DailyReport[]; notifications: Notification[]; activityFeed: ActivityEvent[]; me: User | null;
+  reports: DailyReport[]; tickets: Ticket[]; notifications: Notification[]; activityFeed: ActivityEvent[]; me: User | null;
 };
 
 function snapshotFor(db: LocalDB, userId: string): Snap {
@@ -87,6 +89,7 @@ function snapshotFor(db: LocalDB, userId: string): Snap {
     tasks: db.tasks,
     projects: db.projects,
     reports: db.reports,
+    tickets: db.tickets,
     notifications: db.notifications.filter(n => n.userId === userId),
     activityFeed: db.activityFeed,
     me: me ? sanitize(me) : null,
@@ -200,8 +203,15 @@ export function localApiCall(path: string, method: string, body: any, token: str
   if (path === '/api/tasks' && method === 'POST') {
     if (!user) return { status: 401, data: { error: 'Not signed in.' } };
     if (user.role === 'employee') return { status: 403, data: { error: 'Only cofounders and team leads can create tasks.' } };
-    const { title, description, department, projectId, assigneeIds, priority, startDate, deadline, estimatedHours, category, referenceLinks, instructions } = body;
+    const { title, description, department, projectId, assigneeIds, priority, startDate, deadline, estimatedHours, category, referenceLinks, instructions, parentTaskId, emailAssignees } = body;
     if (!title || !deadline || !department) return { status: 400, data: { error: 'Title, department and deadline are required.' } };
+    let parent: Task | undefined;
+    if (parentTaskId) {
+      parent = db.tasks.find(t => t.id === parentTaskId);
+      if (!parent) return { status: 400, data: { error: 'That parent task no longer exists.' } };
+      if (parent.projectId && projectId && parent.projectId !== projectId)
+        return { status: 400, data: { error: 'A sub-task has to sit in the same project as the task it belongs to.' } };
+    }
     if (user.role === 'team_lead' && department !== user.department)
       return { status: 403, data: { error: 'Team leads can only create tasks for their own department.' } };
     const assignees: string[] = Array.isArray(assigneeIds) ? assigneeIds.filter((id: string) => db.users.find(u => u.id === id)) : [];
@@ -210,7 +220,9 @@ export function localApiCall(path: string, method: string, body: any, token: str
     const task: Task = {
       id: uid('task'), title: String(title).trim(),
       description: String(description || 'No description provided.'),
-      department, projectId: projectId || undefined, assigneeIds: assignees, creatorId: user.id,
+      department, projectId: projectId || parent?.projectId || undefined,
+      parentTaskId: parent ? parent.id : undefined,
+      assigneeIds: assignees, creatorId: user.id,
       priority: priority || 'medium', status: 'todo',
       startDate: startDate || today(), deadline,
       estimatedHours: Number(estimatedHours) || 8, category: category || 'General',
@@ -224,7 +236,9 @@ export function localApiCall(path: string, method: string, body: any, token: str
       if (id !== user.id) notify(db, id, 'task_assigned', 'New task assigned', `${user.name} assigned you "${task.title}". Deadline: ${task.deadline}.`, { id: task.id, type: 'task' });
     });
     save(db);
-    return { status: 200, data: { task, snapshot: snapshotFor(db, user.id) } };
+    // There is no mail sender in the browser build; say so instead of pretending.
+    const email = emailAssignees ? { sent: 0, skipped: 'local_mode' } : undefined;
+    return { status: 200, data: { task, email, snapshot: snapshotFor(db, user.id) } };
   }
 
   // ── tasks PATCH ──
@@ -241,13 +255,21 @@ export function localApiCall(path: string, method: string, body: any, token: str
     }
     const before = { status: task.status };
     const beforeAssignees = [...task.assigneeIds];
-    ['title', 'description', 'status', 'priority', 'deadline', 'startDate', 'estimatedHours', 'category', 'referenceLinks', 'attachments', 'instructions', 'assigneeIds', 'projectId'].forEach(k => { if (k in body) (task as any)[k] = body[k]; });
+    // Same rule as the server: complete means "send for review" for everyone, and only a
+    // cofounder closing a task that is already in review reaches Completed.
+    const closingForReal = body.status === 'completed' && task.status === 'in_review' && user.role === 'ceo';
+    if (body.status === 'completed' && !closingForReal) body.status = 'in_review';
+    ['title', 'description', 'status', 'priority', 'deadline', 'startDate', 'estimatedHours', 'category', 'referenceLinks', 'attachments', 'instructions', 'assigneeIds', 'projectId', 'parentTaskId'].forEach(k => { if (k in body) (task as any)[k] = body[k]; });
     task.updatedAt = now();
     if (body.status && body.status !== before.status) {
       activity(db, user.id, 'task_update', `${user.name} moved "${task.title}" to ${body.status.replace(/_/g, ' ')}`, task.id);
       task.assigneeIds.forEach((id: string) => {
         if (id !== user.id) notify(db, id, body.status === 'completed' ? 'task_completed' : 'task_assigned', body.status === 'completed' ? 'Task completed' : 'Status changed', `${user.name} moved "${task.title}" to ${body.status.replace(/_/g, ' ')}.`, { id: task.id, type: 'task' });
       });
+    }
+    if (body.status === 'in_review' && before.status !== 'in_review') {
+      db.users.filter((u: User) => u.role === 'ceo' && u.active && u.id !== user.id).forEach((cf: User) =>
+        notify(db, cf.id, 'task_update', 'Task ready to close', `${user.name} marked "${task.title}" complete. It is waiting for a cofounder to close it.`, { id: task.id, type: 'task' }));
     }
     if ('assigneeIds' in body) {
       const added = task.assigneeIds.filter((id: string) => !beforeAssignees.includes(id));
@@ -414,6 +436,23 @@ export function localApiCall(path: string, method: string, body: any, token: str
     return { status: 200, data: { report, snapshot: snapshotFor(db, user.id) } };
   }
 
+  // ── reports DELETE ──
+  const repDelMatch = path.match(/^\/api\/reports\/([^/]+)$/);
+  if (repDelMatch && method === 'DELETE') {
+    if (!user) return { status: 401, data: { error: 'Not signed in.' } };
+    const index = db.reports.findIndex(x => x.id === repDelMatch[1]);
+    if (index < 0) return { status: 404, data: { error: 'Report not found.' } };
+    const report = db.reports[index];
+    const ownDraft = report.employeeId === user.id && report.isDraft;
+    if (user.role !== 'ceo' && !ownDraft)
+      return { status: 403, data: { error: 'Only a cofounder can delete a report.' } };
+    const employee = db.users.find(u => u.id === report.employeeId);
+    db.reports.splice(index, 1);
+    activity(db, user.id, 'submission', `${user.name} deleted a daily report from ${employee?.name || 'an employee'}`, report.id);
+    save(db);
+    return { status: 200, data: { ok: true, snapshot: snapshotFor(db, user.id) } };
+  }
+
   // ── reports resubmit (author, after changes were requested) ──
   const resubmitMatch = path.match(/^\/api\/reports\/([^/]+)\/resubmit$/);
   if (resubmitMatch && method === 'POST') {
@@ -461,6 +500,60 @@ export function localApiCall(path: string, method: string, body: any, token: str
     if (lead && lead.id !== user.id) notify(db, lead.id, 'report_submitted', title, line, { id: report.id, type: 'report' });
     save(db);
     return { status: 200, data: { report, snapshot: snapshotFor(db, user.id) } };
+  }
+
+  // ── requests (tickets) ──
+  if (path === '/api/tickets' && method === 'POST') {
+    if (!user) return { status: 401, data: { error: 'Not signed in.' } };
+    const { taskId, title, details, kind } = body;
+    if (!title || !String(title).trim()) return { status: 400, data: { error: 'Say what you need in a line.' } };
+    const task = taskId ? db.tasks.find(t => t.id === taskId) : null;
+    if (taskId && !task) return { status: 404, data: { error: 'Task not found.' } };
+    const ticket: Ticket = {
+      id: uid('tkt'),
+      taskId: task ? task.id : undefined,
+      projectId: task ? task.projectId : undefined,
+      raisedBy: user.id,
+      title: String(title).trim(),
+      details: String(details || '').trim(),
+      kind: ['access', 'information', 'blocker', 'other'].includes(kind) ? kind : 'other',
+      status: 'open',
+      createdAt: now(),
+    };
+    db.tickets.unshift(ticket);
+    activity(db, user.id, 'collaboration', `${user.name} raised a request${task ? ` on "${task.title}"` : ''}: ${ticket.title}`, ticket.id);
+    const recipients = new Set<string>();
+    if (task) {
+      if (task.creatorId) recipients.add(task.creatorId);
+      const lead = db.users.find(u => u.role === 'team_lead' && u.department === task.department);
+      if (lead) recipients.add(lead.id);
+    }
+    db.users.filter(u => u.role === 'ceo' && u.active).forEach(u => recipients.add(u.id));
+    recipients.delete(user.id);
+    recipients.forEach((id: string) => notify(db, id, 'task_update', 'New request', `${user.name} raised "${ticket.title}"${task ? ` on "${task.title}"` : ''}.`, { id: ticket.id, type: 'ticket' }));
+    save(db);
+    return { status: 200, data: { ticket, snapshot: snapshotFor(db, user.id) } };
+  }
+
+  const ticketMatch = path.match(/^\/api\/tickets\/([^/]+)$/);
+  if (ticketMatch && method === 'PATCH') {
+    if (!user) return { status: 401, data: { error: 'Not signed in.' } };
+    const ticket = db.tickets.find(t => t.id === ticketMatch[1]);
+    if (!ticket) return { status: 404, data: { error: 'Request not found.' } };
+    const task = ticket.taskId ? db.tasks.find(t => t.id === ticket.taskId) : null;
+    const canClose = user.role === 'ceo' || ticket.raisedBy === user.id
+      || (task && (task.creatorId === user.id || (user.role === 'team_lead' && task.department === user.department)));
+    if (!canClose) return { status: 403, data: { error: 'Only the person who raised this, a cofounder or the task owner can close it.' } };
+    if (body.status) ticket.status = body.status === 'resolved' ? 'resolved' : 'open';
+    if ('resolutionNote' in body) ticket.resolutionNote = body.resolutionNote || undefined;
+    if (ticket.status === 'resolved') { ticket.resolvedBy = user.id; ticket.resolvedAt = now(); }
+    else { ticket.resolvedBy = undefined; ticket.resolvedAt = undefined; }
+    activity(db, user.id, 'collaboration', `${user.name} ${ticket.status === 'resolved' ? 'resolved' : 'reopened'} the request "${ticket.title}"`, ticket.id);
+    if (ticket.raisedBy !== user.id) {
+      notify(db, ticket.raisedBy, 'task_update', ticket.status === 'resolved' ? 'Request resolved' : 'Request reopened', `${user.name} ${ticket.status === 'resolved' ? 'resolved' : 'reopened'} your request "${ticket.title}".${ticket.resolutionNote ? ` ${ticket.resolutionNote}` : ''}`, { id: ticket.id, type: 'ticket' });
+    }
+    save(db);
+    return { status: 200, data: { ticket, snapshot: snapshotFor(db, user.id) } };
   }
 
   // ── teams POST ──

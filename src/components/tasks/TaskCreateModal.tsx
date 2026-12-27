@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Paperclip, Link2, X, Users2, UserPlus } from 'lucide-react';
+import { Paperclip, Link2, X, Users2, UserPlus, Mail } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Input, Textarea, Select } from '../ui/Input';
@@ -17,7 +17,7 @@ interface TaskCreateModalProps {
 
 export const TaskCreateModal: React.FC<TaskCreateModalProps> = ({ open, onClose, defaultDepartment }) => {
   const { currentUser } = useAuth();
-  const { users, teams, projects, createTask } = useApp();
+  const { users, teams, projects, tasks, createTask } = useApp();
   const { toast } = useToast();
   const navigate = useNavigate();
 
@@ -26,6 +26,8 @@ export const TaskCreateModal: React.FC<TaskCreateModalProps> = ({ open, onClose,
   const [department, setDepartment] = useState<Department | ''>('');
   const [projectId, setProjectId] = useState('');
   const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
+  const [parentTaskId, setParentTaskId] = useState('');
+  const [emailAssignees, setEmailAssignees] = useState(false);
   const [assignToTeam, setAssignToTeam] = useState(false);
   const [priority, setPriority] = useState<TaskPriority>('medium');
   const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
@@ -47,6 +49,7 @@ export const TaskCreateModal: React.FC<TaskCreateModalProps> = ({ open, onClose,
       setTitle(''); setDescription('');
       setDepartment(depts.includes(preferred) ? preferred : '');
       setProjectId(''); setAssigneeIds([]); setAssignToTeam(false); setDeadline(''); setErrors({});
+      setParentTaskId(''); setEmailAssignees(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, currentUser, defaultDepartment]);
@@ -109,16 +112,29 @@ export const TaskCreateModal: React.FC<TaskCreateModalProps> = ({ open, onClose,
       category,
       referenceLinks,
       instructions: instructions.trim() || undefined,
+      parentTaskId: parentTaskId || undefined,
+      emailAssignees,
     });
 
     if (!created) {
       toast('Task not created', 'The server rejected the task. Check the required fields and your permissions.', 'notification');
       return;
     }
-    toast('Task created', `"${created.title}" was assigned and everyone involved was notified in realtime.`);
+    const mail = created.email;
+    const mailLine = !emailAssignees
+      ? ' Everyone involved was notified in realtime.'
+      : mail && mail.sent > 0
+        ? ` Emailed to ${mail.sent} ${mail.sent === 1 ? 'person' : 'people'}.`
+        : mail?.skipped === 'no_email_configured'
+          ? ' Email is not set up on the server yet, so nothing was mailed.'
+          : ' The email could not be sent.';
+    toast('Task created', `"${created.task.title}" is live.${mailLine}`);
     onClose();
-    navigate(`/tasks/${created.id}`);
+    navigate(`/tasks/${created.task.id}`);
   };
+
+  // The project's own tasks, so a new one can be hung under the work already planned.
+  const projectTasks = projectId ? tasks.filter(t => t.projectId === projectId) : [];
 
   const toggleAssignee = (id: string) => {
     setAssigneeIds(prev => prev.includes(id) ? prev.filter(a => a !== id) : [...prev, id]);
@@ -172,7 +188,7 @@ export const TaskCreateModal: React.FC<TaskCreateModalProps> = ({ open, onClose,
               label="Project"
               value={projectId}
               disabled={!department}
-              onChange={e => { setProjectId(e.target.value); setAssigneeIds([]); }}
+              onChange={e => { setProjectId(e.target.value); setAssigneeIds([]); setParentTaskId(''); }}
               options={[
                 { value: '', label: department ? 'No project' : 'Select a department first' },
                 ...availableProjects.map(p => ({ value: p.id, label: p.title })),
@@ -187,6 +203,24 @@ export const TaskCreateModal: React.FC<TaskCreateModalProps> = ({ open, onClose,
             </p>
           </div>
         </div>
+
+        {/* Part of an existing task in the same project */}
+        {projectId && projectTasks.length > 0 && (
+          <div>
+            <Select
+              label="Part of an existing task (optional)"
+              value={parentTaskId}
+              onChange={e => setParentTaskId(e.target.value)}
+              options={[
+                { value: '', label: 'No — this is a task of its own' },
+                ...projectTasks.map(t => ({ value: t.id, label: t.title })),
+              ]}
+            />
+            <p className="text-xs text-slate-400 mt-1">
+              The tasks you planned when creating this project are listed here. Pick one and this becomes a piece of it.
+            </p>
+          </div>
+        )}
 
         {/* Assignees */}
         <div>
@@ -244,6 +278,20 @@ export const TaskCreateModal: React.FC<TaskCreateModalProps> = ({ open, onClose,
             </div>
           )}
           {errors.assignees && <p className="text-xs text-red-600 mt-1">{errors.assignees}</p>}
+
+          {/* Email is opt-in per task: some tasks are worth a mail, most are not. */}
+          <label className="flex items-start gap-2.5 mt-3 px-3 py-2.5 border border-slate-200 rounded-lg cursor-pointer hover:border-indigo-300 transition-colors">
+            <input
+              type="checkbox"
+              checked={emailAssignees}
+              onChange={e => setEmailAssignees(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-indigo-600"
+            />
+            <span>
+              <span className="text-sm font-medium text-slate-700 flex items-center gap-1.5"><Mail size={13} /> Email the assignee(s) about this task</span>
+              <span className="block text-xs text-slate-400 mt-0.5">Off by default. They always get the in-app notification; this also sends them a mail.</span>
+            </span>
+          </label>
         </div>
 
         <div className={currentUser?.role === 'ceo' ? 'grid grid-cols-3 gap-4' : 'grid grid-cols-2 gap-4'}>

@@ -50,6 +50,8 @@ export interface Task {
   deadline: string;
   estimatedHours: number;
   category: string;
+  /** Set when this task is a piece of a bigger task in the same project. */
+  parentTaskId?: string;
   referenceLinks: string[];
   attachments: Attachment[];
   instructions?: string;
@@ -107,6 +109,25 @@ export interface DailyReport {
   resubmitCount?: number;
 }
 
+/** A request raised from a task: access, information, a blocker, anything someone needs. */
+export type TicketKind = 'access' | 'information' | 'blocker' | 'other';
+export type TicketStatus = 'open' | 'resolved';
+
+export interface Ticket {
+  id: string;
+  taskId?: string;
+  projectId?: string;
+  raisedBy: string;
+  title: string;
+  details: string;
+  kind: TicketKind;
+  status: TicketStatus;
+  resolvedBy?: string;
+  resolvedAt?: string;
+  resolutionNote?: string;
+  createdAt: string;
+}
+
 export interface Evidence {
   id: string;
   type: 'screenshot' | 'document' | 'link' | 'github' | 'figma' | 'gdrive' | 'video' | 'other';
@@ -145,13 +166,14 @@ export interface Notification {
     | 'changes_requested'
     | 'new_comment'
     | 'mention'
+    | 'task_update'
     | 'added_to_project';
   title: string;
   message: string;
   read: boolean;
   createdAt: string;
   relatedId?: string;
-  relatedType?: 'task' | 'project' | 'report';
+  relatedType?: 'task' | 'project' | 'report' | 'ticket';
 }
 
 export interface ActivityEvent {

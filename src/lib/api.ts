@@ -79,7 +79,7 @@ export function detectMode(): Promise<'server' | 'local'> {
 
 export interface Snapshot {
   users: any[]; teams: any[]; tasks: any[]; projects: any[];
-  reports: any[]; notifications: any[]; activityFeed: any[]; me: any | null;
+  reports: any[]; tickets: any[]; notifications: any[]; activityFeed: any[]; me: any | null;
 }
 
 // ── Main API caller ───────────────────────────────────────────────────────────

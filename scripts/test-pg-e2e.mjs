@@ -193,6 +193,40 @@ try {
   await ssePromise;
   check('SSE pushed hello + snapshot to the connected employee', sseEvents.includes('hello') && sseEvents.includes('snapshot'), sseEvents.join(','));
 
+  // ── completing always goes through review, cofounders included ──
+  r = await call('/api/tasks', { method: 'POST', token: ct, body: { title: 'Cofounder own task', department: 'Development', projectId, assigneeIds: [uid], deadline: '2027-02-10' } });
+  const ownTaskId = r.data.task?.id;
+  r = await call(`/api/tasks/${ownTaskId}`, { method: 'PATCH', token: ct, body: { status: 'completed' } });
+  check('a cofounder marking a task complete also sends it to review', r.status === 200 && r.data.task?.status === 'in_review', `status=${r.data.task?.status}`);
+  r = await call(`/api/tasks/${ownTaskId}`, { method: 'PATCH', token: ct, body: { status: 'completed' } });
+  check('closing it from review is how it becomes completed', r.status === 200 && r.data.task?.status === 'completed', `status=${r.data.task?.status}`);
+
+  // ── a sub-task hangs under a task in the same project ──
+  r = await call('/api/tasks', { method: 'POST', token: ct, body: { title: 'Frontend for the site', department: 'Development', projectId, assigneeIds: [uid], deadline: '2027-02-10', parentTaskId: taskId } });
+  check('a task can be created as part of another task', r.status === 200 && r.data.task?.parentTaskId === taskId, `${r.status} ${r.data.error || ''}`);
+  r = await call('/api/tasks', { method: 'POST', token: ct, body: { title: 'Elsewhere', department: 'Development', projectId: 'proj_nope', assigneeIds: [uid], deadline: '2027-02-10', parentTaskId: taskId } });
+  check('a sub-task cannot point at a task from another project', r.status === 400, `${r.status} ${r.data.error || ''}`);
+
+  // ── the email toggle says so when nothing can be sent ──
+  r = await call('/api/tasks', { method: 'POST', token: ct, body: { title: 'Email me', department: 'Development', projectId, assigneeIds: [uid], deadline: '2027-02-10', emailAssignees: true } });
+  check('asking for an email without a mail key reports it was not sent', r.status === 200 && r.data.email?.skipped === 'no_email_configured', JSON.stringify(r.data.email || {}));
+
+  // ── requests raised from a task ──
+  r = await call('/api/tickets', { method: 'POST', token: ut, body: { taskId, title: 'Server access for the Sumrun site', details: 'Need SSH on staging', kind: 'access' } });
+  check('anyone on the task can raise a request', r.status === 200 && r.data.ticket?.status === 'open' && r.data.ticket?.taskId === taskId, `${r.status} ${r.data.error || ''}`);
+  const ticketId = r.data.ticket?.id;
+  r = await call('/api/bootstrap', { token: ct });
+  check('cofounders are told about the new request', (r.data.tickets || []).some((t) => t.id === ticketId)
+    && (r.data.notifications || []).some((n) => n.title === 'New request'));
+  r = await call('/api/auth/signup', { method: 'POST', body: { name: 'Outsider', email: `outsider.${Date.now()}@startup.com`, password: 'secret123', department: 'Marketing', designation: 'Marketer', role: 'employee' } });
+  const outsiderToken = r.data.token;
+  r = await call(`/api/tickets/${ticketId}`, { method: 'PATCH', token: outsiderToken, body: { status: 'resolved' } });
+  check('someone outside the task cannot close the request', r.status === 403, `${r.status} ${r.data.error || ''}`);
+  r = await call(`/api/tickets/${ticketId}`, { method: 'PATCH', token: ct, body: { status: 'resolved', resolutionNote: 'SSH granted' } });
+  check('a cofounder resolves the request', r.status === 200 && r.data.ticket?.status === 'resolved' && r.data.ticket?.resolutionNote === 'SSH granted', `${r.status} ${r.data.error || ''}`);
+  r = await call('/api/bootstrap', { token: ut });
+  check('the person who raised it hears it was resolved', (r.data.notifications || []).some((n) => n.title === 'Request resolved'));
+
   // ── tasks added up front, assigned later ──
   r = await call(`/api/projects/${projectId}/tasks`, { method: 'POST', token: ct, body: { titles: ['Research on company', 'UI design', 'Wireframing', 'Testing'] } });
   check('a cofounder can add several tasks to a project at once', r.status === 200 && (r.data.tasks || []).length === 4, `${r.status} ${r.data.error || ''}`);
@@ -269,6 +303,16 @@ try {
 
   r = await call(`/api/reports/${reportId}/resubmit`, { method: 'POST', token: ut, body: { report: { workedOn: 'late', accomplishments: 'late' } } });
   check('an approved report cannot be resubmitted', r.status === 409, `${r.status} ${r.data.error || ''}`);
+
+  // ── deleting a report (a throwaway one, the report above has to survive the restart) ──
+  r = await call('/api/reports', { method: 'POST', token: ut, body: { workedOn: 'Throwaway test row', accomplishments: 'Nothing', date: '2026-12-01' } });
+  const throwawayId = r.data.report?.id;
+  r = await call(`/api/reports/${throwawayId}`, { method: 'DELETE', token: plainEmployeeToken });
+  check('someone else cannot delete a report', r.status === 403, `${r.status} ${r.data.error || ''}`);
+  r = await call(`/api/reports/${throwawayId}`, { method: 'DELETE', token: ct });
+  check('a cofounder can delete a report', r.status === 200 && r.data.ok === true, `${r.status} ${r.data.error || ''}`);
+  r = await call('/api/bootstrap', { token: ct });
+  check('the deleted report is gone', !(r.data.reports || []).some((x) => x.id === throwawayId));
 
   // ── durability: full restart against the same database ──
   await stopServer(api);

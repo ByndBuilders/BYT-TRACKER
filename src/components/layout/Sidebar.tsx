@@ -4,7 +4,7 @@ import {
   LayoutDashboard, CheckSquare, Users, FolderKanban,
   FileText, ClipboardCheck, Calendar, BarChart2, Bell,
   Settings, LogOut, Building2, ChevronDown, ChevronRight,
-  ListTodo, UserCircle, Eye, Layers
+  ListTodo, UserCircle, Eye, Layers, LifeBuoy
 } from 'lucide-react';
 import { cn } from '../../utils/helpers';
 import { useAuth } from '../../context/AuthContext';
@@ -42,6 +42,7 @@ export const Sidebar: React.FC<{ collapsed?: boolean }> = ({ collapsed }) => {
     { label: 'Employees', to: '/employees', icon: <Users size={18} /> },
     { label: 'Calendar', to: '/calendar', icon: <Calendar size={18} /> },
     { label: 'Analytics', to: '/analytics', icon: <BarChart2 size={18} /> },
+    { label: 'Requests', to: '/requests', icon: <LifeBuoy size={18} /> },
     { label: 'Notifications', to: '/notifications', icon: <Bell size={18} />, badge: unreadCount },
     { label: 'Workspace', to: '/workspace', icon: <Building2 size={18} /> },
     { label: 'Settings', to: '/settings', icon: <Settings size={18} /> },
@@ -57,6 +58,7 @@ export const Sidebar: React.FC<{ collapsed?: boolean }> = ({ collapsed }) => {
     { label: 'Team Members', to: '/employees', icon: <Users size={18} /> },
     { label: 'Calendar', to: '/calendar', icon: <Calendar size={18} /> },
     { label: 'Analytics', to: '/analytics', icon: <BarChart2 size={18} /> },
+    { label: 'Requests', to: '/requests', icon: <LifeBuoy size={18} /> },
     { label: 'Notifications', to: '/notifications', icon: <Bell size={18} />, badge: unreadCount },
     { label: 'Settings', to: '/settings', icon: <Settings size={18} /> },
   ];
@@ -67,6 +69,7 @@ export const Sidebar: React.FC<{ collapsed?: boolean }> = ({ collapsed }) => {
     { label: 'My Projects', to: '/projects', icon: <FolderKanban size={18} /> },
     { label: 'Daily Updates', to: '/submissions', icon: <FileText size={18} /> },
     { label: 'Calendar', to: '/calendar', icon: <Calendar size={18} /> },
+    { label: 'Requests', to: '/requests', icon: <LifeBuoy size={18} /> },
     { label: 'Notifications', to: '/notifications', icon: <Bell size={18} />, badge: unreadCount },
     { label: 'Profile', to: '/profile', icon: <UserCircle size={18} /> },
     { label: 'Settings', to: '/settings', icon: <Settings size={18} /> },

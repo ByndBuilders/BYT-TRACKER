@@ -22,12 +22,14 @@ interface ReportDetailModalProps {
 }
 
 export const ReportDetailModal: React.FC<ReportDetailModalProps> = ({ report, onClose, onResubmit }) => {
-  const { users, tasks, reviewReport } = useApp();
+  const { users, tasks, reviewReport, deleteReport } = useApp();
   const { currentUser } = useAuth();
   const navigate = useNavigate();
 
   const [feedbackDraft, setFeedbackDraft] = useState('');
-  useEffect(() => { setFeedbackDraft(report?.feedback || ''); }, [report?.id]);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  useEffect(() => { setFeedbackDraft(report?.feedback || ''); setConfirmingDelete(false); }, [report?.id]);
 
   if (!report || !currentUser) return null;
 
@@ -44,10 +46,29 @@ export const ReportDetailModal: React.FC<ReportDetailModalProps> = ({ report, on
     onClose();
   };
 
+  const remove = async () => {
+    setDeleting(true);
+    try { await deleteReport(report.id); } catch { /* the modal closes either way */ }
+    setDeleting(false);
+    onClose();
+  };
+
   return (
     <Modal open={!!report} onClose={onClose} title="Daily Work Report" size="xl"
       footer={
+        confirmingDelete ? (
+          <>
+            <span className="mr-auto text-sm text-red-700">Delete this report for good? The feedback and evidence go with it.</span>
+            <Button variant="secondary" onClick={() => setConfirmingDelete(false)}>Keep it</Button>
+            <Button variant="danger" onClick={remove} loading={deleting}>Delete report</Button>
+          </>
+        ) : (
         <>
+          {currentUser.role === 'ceo' && (
+            <button onClick={() => setConfirmingDelete(true)} className="mr-auto text-xs font-medium text-red-600 hover:text-red-700 px-2 py-1 rounded hover:bg-red-50 transition-colors">
+              Delete report
+            </button>
+          )}
           {canResubmit && (
             <Button icon={<Send size={14} />} onClick={() => onResubmit!(report)}>
               {report.isDraft ? 'Finish and Submit' : 'Update and Resubmit'}
@@ -66,6 +87,7 @@ export const ReportDetailModal: React.FC<ReportDetailModalProps> = ({ report, on
             !canResubmit && <Button variant="secondary" onClick={onClose}>Close</Button>
           )}
         </>
+        )
       }
     >
       <div className="space-y-5">

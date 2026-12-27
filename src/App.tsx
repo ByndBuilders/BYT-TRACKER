@@ -25,6 +25,7 @@ import CalendarPage from './pages/CalendarPage';
 import AnalyticsPage from './pages/AnalyticsPage';
 import NotificationsPage from './pages/NotificationsPage';
 import WorkspacePage from './pages/WorkspacePage';
+import RequestsPage from './pages/RequestsPage';
 import SettingsPage from './pages/SettingsPage';
 import ProfilePage from './pages/ProfilePage';
 
@@ -113,6 +114,7 @@ const AppRoutes: React.FC = () => (
         <Page><AnalyticsPage /></Page>
       </RequireRole>
     } />
+    <Route path="/requests" element={<Page><RequestsPage /></Page>} />
     <Route path="/notifications" element={<Page><NotificationsPage /></Page>} />
     <Route path="/workspace" element={
       <RequireRole roles={['ceo']}>
