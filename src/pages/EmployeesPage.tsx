@@ -393,7 +393,7 @@ const LeaderCard: React.FC<{
 }> = ({ u, users, canManage, isSelf, onOpen, onEdit, onToggleActive }) => {
   const manager = users.find(x => x.id === u.managerId);
   return (
-    <div className="w-full max-w-xs">
+    <div className="w-full">
       <Card hover onClick={onOpen} className="border-indigo-100">
         <div className="p-5">
           <div className="flex items-start justify-between gap-2">
@@ -457,16 +457,13 @@ const EmployeesPage: React.FC = () => {
     [users, currentUser, search, deptFilter]
   );
 
-  // Cofounders are the leadership layer. The founder's account is the first one created
-  // (it owns the workspace), so that person sits on top and the rest of the C-suite hangs
-  // under them, ordered by title: CTO, CFO, CMO, COO, then anyone else.
-  const leadership = useMemo(() => scoped.filter(u => u.role === 'ceo'), [scoped]);
-  const topLeader = leadership.length > 1 ? leadership[0] : undefined;
-  const otherLeaders = useMemo(
-    () => (topLeader ? leadership.filter(u => u.id !== topLeader.id) : leadership)
+  // Cofounders are the leadership layer: one normal grid, ordered by title
+  // (CEO, CTO, CFO, CMO, COO, then anyone else), with no card raised above the rest.
+  const leadership = useMemo(
+    () => scoped.filter(u => u.role === 'ceo')
       .slice()
       .sort((a, b) => leadershipRank(a) - leadershipRank(b) || a.name.localeCompare(b.name)),
-    [leadership, topLeader]
+    [scoped]
   );
 
   // Everyone else, grouped by department, with that department's lead first.
@@ -553,34 +550,19 @@ const EmployeesPage: React.FC = () => {
                 <h2 className="font-semibold text-slate-900">Leadership</h2>
                 <span className="text-xs text-slate-400">{leadership.length} cofounder{leadership.length === 1 ? '' : 's'}</span>
               </CardHeader>
-              <div className="px-5 pb-6">
-                {topLeader ? (
-                  <>
-                    <div className="flex justify-center">
-                      <LeaderCard u={topLeader} users={users} canManage={isCEO} isSelf={topLeader.id === currentUser.id} onOpen={() => navigate(`/employees/${topLeader.id}`)} onEdit={() => { setEditing(topLeader); setFormOpen(true); }} onToggleActive={() => setConfirmDeactivate(topLeader)} />
-                    </div>
-                    {otherLeaders.length > 0 && (
-                      <>
-                        <div className="flex justify-center"><div className="w-px h-5 bg-slate-200" /></div>
-                        <div className="flex justify-center"><div className="h-px bg-slate-200 w-2/3" /></div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 pt-0">
-                          {otherLeaders.map(u => (
-                            <div key={u.id} className="flex flex-col items-center">
-                              <div className="w-px h-5 bg-slate-200" />
-                              <LeaderCard u={u} users={users} canManage={isCEO} isSelf={u.id === currentUser.id} onOpen={() => navigate(`/employees/${u.id}`)} onEdit={() => { setEditing(u); setFormOpen(true); }} onToggleActive={() => setConfirmDeactivate(u)} />
-                            </div>
-                          ))}
-                        </div>
-                      </>
-                    )}
-                  </>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-                    {leadership.map(u => (
-                      <LeaderCard key={u.id} u={u} users={users} canManage={isCEO} isSelf={u.id === currentUser.id} onOpen={() => navigate(`/employees/${u.id}`)} onEdit={() => { setEditing(u); setFormOpen(true); }} onToggleActive={() => setConfirmDeactivate(u)} />
-                    ))}
-                  </div>
-                )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 px-5 pb-5">
+                {leadership.map(u => (
+                  <LeaderCard
+                    key={u.id}
+                    u={u}
+                    users={users}
+                    canManage={isCEO}
+                    isSelf={u.id === currentUser.id}
+                    onOpen={() => navigate(`/employees/${u.id}`)}
+                    onEdit={() => { setEditing(u); setFormOpen(true); }}
+                    onToggleActive={() => setConfirmDeactivate(u)}
+                  />
+                ))}
               </div>
             </Card>
           )}
