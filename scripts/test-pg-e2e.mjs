@@ -201,6 +201,19 @@ try {
   r = await call(`/api/tasks/${ownTaskId}`, { method: 'PATCH', token: ct, body: { status: 'completed' } });
   check('closing it from review is how it becomes completed', r.status === 200 && r.data.task?.status === 'completed', `status=${r.data.task?.status}`);
 
+  // ── a closed task can be sent back for review, and only a cofounder closes it again ──
+  r = await call(`/api/tasks/${ownTaskId}`, { method: 'PATCH', token: ut, body: { status: 'completed' } });
+  check('an assignee resubmitting a closed task puts it back in review', r.status === 200 && r.data.task?.status === 'in_review', `${r.status} ${r.data.error || ''} status=${r.data.task?.status}`);
+
+  r = await call('/api/bootstrap', { token: ct });
+  check('cofounders are told again when a closed task comes back for review', (r.data.notifications || []).filter((n) => n.title === 'Task ready to close').length >= 2);
+
+  r = await call(`/api/tasks/${ownTaskId}`, { method: 'PATCH', token: ut, body: { status: 'completed' } });
+  check('resubmitting twice does not close the task on its own', r.status === 200 && r.data.task?.status === 'in_review', `status=${r.data.task?.status}`);
+
+  r = await call(`/api/tasks/${ownTaskId}`, { method: 'PATCH', token: ct, body: { status: 'completed' } });
+  check('the cofounder closes the resubmitted task', r.status === 200 && r.data.task?.status === 'completed', `status=${r.data.task?.status}`);
+
   // ── a sub-task hangs under a task in the same project ──
   r = await call('/api/tasks', { method: 'POST', token: ct, body: { title: 'Frontend for the site', department: 'Development', projectId, assigneeIds: [uid], deadline: '2027-02-10', parentTaskId: taskId } });
   check('a task can be created as part of another task', r.status === 200 && r.data.task?.parentTaskId === taskId, `${r.status} ${r.data.error || ''}`);

@@ -151,23 +151,49 @@ const TaskDetailPage: React.FC = () => {
           <div className="flex items-center gap-2">
             {task.status !== 'completed' ? (
               <div className="flex flex-col items-end gap-1">
-                <select
-                  value={task.status}
-                  onChange={e => changeStatus(e.target.value as TaskStatus)}
-                  className="text-sm border border-slate-200 rounded-lg px-3 py-2 bg-white font-medium"
-                >
-                  {Object.entries(statusConfig).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {k === 'completed' && currentUser?.role !== 'ceo' ? 'Completed (sends for review)' : v.label}
-                    </option>
-                  ))}
-                </select>
+                <div className="flex items-center gap-2">
+                  {/* A cofounder's accept is what closes a task, so it gets its own button. */}
+                  {task.status === 'in_review' && currentUser?.role === 'ceo' && (
+                    <Button size="sm" icon={<CheckCircle2 size={15} />} onClick={() => changeStatus('completed')}>
+                      Accept and complete
+                    </Button>
+                  )}
+                  <select
+                    value={task.status}
+                    onChange={e => changeStatus(e.target.value as TaskStatus)}
+                    className="text-sm border border-slate-200 rounded-lg px-3 py-2 bg-white font-medium"
+                  >
+                    {Object.entries(statusConfig).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {k === 'completed' && currentUser?.role !== 'ceo' ? 'Completed (sends for review)' : v.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 {currentUser?.role !== 'ceo' && (
                   <span className="text-xs text-slate-400">A cofounder closes the task.</span>
                 )}
               </div>
             ) : (
-              <span className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 text-emerald-700 rounded-lg text-sm font-medium"><CheckCircle2 size={15} /> Completed</span>
+              <div className="flex flex-col items-end gap-1">
+                <span className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 text-emerald-700 rounded-lg text-sm font-medium"><CheckCircle2 size={15} /> Completed</span>
+                {/* A closed task is not a dead end: work found later goes back through review. */}
+                {currentUser?.role === 'ceo' ? (
+                  <button
+                    onClick={() => changeStatus('in_progress')}
+                    className="text-xs text-slate-500 hover:text-indigo-700 hover:underline font-medium"
+                  >
+                    Reopen this task
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => changeStatus('completed')}
+                    className="text-xs text-slate-500 hover:text-indigo-700 hover:underline font-medium"
+                  >
+                    Submit for review again
+                  </button>
+                )}
+              </div>
             )}
           </div>
         )}

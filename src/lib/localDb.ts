@@ -268,6 +268,7 @@ export function localApiCall(path: string, method: string, body: any, token: str
       });
     }
     if (body.status === 'in_review' && before.status !== 'in_review') {
+      activity(db, user.id, 'task_update', `${user.name} submitted "${task.title}" for review`, task.id);
       db.users.filter((u: User) => u.role === 'ceo' && u.active && u.id !== user.id).forEach((cf: User) =>
         notify(db, cf.id, 'task_update', 'Task ready to close', `${user.name} marked "${task.title}" complete. It is waiting for a cofounder to close it.`, { id: task.id, type: 'task' }));
     }

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Clock, FolderKanban } from 'lucide-react';
+import { Check, Clock, FolderKanban } from 'lucide-react';
 import { cn, priorityConfig, statusConfig, daysUntil } from '../../utils/helpers';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
@@ -103,6 +103,17 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({ tasks, allowDrag = tru
                         <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-red-50 text-red-600">Overdue</span>
                       )}
                     </div>
+                    {/* Only a cofounder closes a task, so the accept sits on the card itself. */}
+                    {col.id === 'in_review' && currentUser?.role === 'ceo' && (
+                      <button
+                        onClick={e => { e.stopPropagation(); moveTask(task.id, 'completed'); }}
+                        onDragStart={e => e.preventDefault()}
+                        title="Accept and complete"
+                        className="mb-2 w-full flex items-center justify-center gap-1 px-2 py-1 rounded-md bg-emerald-50 text-emerald-700 text-xs font-semibold hover:bg-emerald-100 transition-colors"
+                      >
+                        <Check size={12} /> Accept
+                      </button>
+                    )}
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-1 text-xs text-slate-400">
                         <Clock size={11} />
